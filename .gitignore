@@ -1,0 +1,36 @@
+# Secrets — never commit. Real Ahrefs/Semrush keys live in backend/.env.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.local
+
+# Dependencies
+node_modules/
+vendor/
+
+# Local dev database (test data + hashed tokens, not shareable)
+*.sqlite
+*.sqlite-journal
+
+# Build output
+.next/
+/frontend/out/
+/backend/public/build/
+/backend/public/hot
+/backend/public/storage
+
+# Caches / logs
+*.log
+.phpunit.result.cache
+.phpunit.cache/
+/backend/storage/framework/cache/*
+/backend/storage/framework/sessions/*
+/backend/storage/framework/views/*
+/backend/storage/logs/*
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
