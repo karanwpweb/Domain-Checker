@@ -5,6 +5,15 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { RequireAuth } from "@/components/RequireAuth";
 import { CheckResult } from "@/components/CheckResult";
+import {
+  Alert,
+  dangerBtnClass,
+  EmptyState,
+  fieldClass,
+  PageHeader,
+  panelClass,
+  successBtnClass,
+} from "@/components/ui";
 import type { DomainCheck } from "@/lib/types";
 
 function ReviewQueue() {
@@ -45,43 +54,29 @@ function ReviewQueue() {
   }
 
   if (!can("review")) {
-    return (
-      <p className="rounded bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-        Your role does not have review permissions.
-      </p>
-    );
+    return <Alert tone="warn">Your role does not have review permissions.</Alert>;
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="mb-1 text-2xl font-semibold">Review queue</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Checks the rules engine could not decide automatically. Your decision is stored
-          alongside the automated verdict, never replacing it.
-        </p>
-      </div>
+      <PageHeader
+        title="Review queue"
+        description="Domains the rules engine could not decide automatically. Your decision is stored next to the automated verdict."
+      />
 
-      {error && (
-        <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-950 dark:text-rose-300">
-          {error}
-        </p>
-      )}
+      {error && <Alert>{error}</Alert>}
 
       {loading ? (
-        <p className="text-sm text-slate-500">Loading…</p>
+        <p className="text-sm text-[var(--ink-soft)]">Loading…</p>
       ) : items.length === 0 ? (
-        <p className="text-sm text-slate-500">Nothing awaiting review.</p>
+        <EmptyState>Nothing awaiting review.</EmptyState>
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-5">
           {items.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-lg border border-slate-200 p-4 dark:border-slate-800"
-            >
+            <div key={item.id} className={`${panelClass} p-4 sm:p-6`}>
               <CheckResult check={item} />
 
-              <div className="mt-4 space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div className="mt-5 space-y-3 border-t border-[var(--rule)] pt-5">
                 <textarea
                   placeholder="Notes (optional)"
                   value={notes[item.id] ?? ""}
@@ -89,20 +84,20 @@ function ReviewQueue() {
                     setNotes((current) => ({ ...current, [item.id]: e.target.value }))
                   }
                   rows={2}
-                  className="w-full rounded border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+                  className={fieldClass}
                 />
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     onClick={() => decide(item.id, "approved")}
                     disabled={busyId === item.id}
-                    className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
+                    className={successBtnClass}
                   >
                     Approve
                   </button>
                   <button
                     onClick={() => decide(item.id, "rejected")}
                     disabled={busyId === item.id}
-                    className="rounded bg-rose-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                    className={dangerBtnClass}
                   >
                     Reject
                   </button>

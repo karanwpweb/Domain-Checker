@@ -17,6 +17,7 @@ class DomainCheckResource extends JsonResource
             'id' => $this->id,
             'domain' => $this->whenLoaded('domain', fn () => $this->domain?->normalized_domain),
             'raw_input' => $this->raw_input,
+            'bulk_job_id' => $this->bulk_job_id,
             'status' => $this->status,
             'submitted_at' => $this->submitted_at,
             'content_analysis' => $this->whenLoaded('contentAnalysis', fn () => $this->contentAnalysis ? [

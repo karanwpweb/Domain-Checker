@@ -3,95 +3,133 @@
 namespace App\Services\ContentAnalysis;
 
 use App\Services\Crawler\CrawlResult;
+use App\Services\Crawler\CrawlStatus;
 use App\Services\Qualification\ContentStatus;
 
 /**
- * Runs the full cascade from spec §4/§18: keyword rules first (free), then the AI layer
- * for anything the rules could not settle — plus niche classification, which only the AI
- * layer can produce.
- *
- * Ordering is a cost decision, consistent with the rest of the tool:
- *
- *  - crawl failed         -> UNCLEAR, no AI call (there is no evidence to classify)
- *  - rules say FOUND      -> FAIL, no AI call. The domain is already rejected, and the
- *                            matched restricted category is the useful label anyway.
- *  - rules say NOT_FOUND  -> one AI call returns the niche *and* a second opinion on
- *                            restricted content.
- *
- * If the AI call fails for any reason, the keyword verdict stands and the failure is
- * recorded in `classifierError`. That keeps the tool usable during an outage or before
- * billing is set up, at the cost of no niche and no AI second opinion — a deliberate
- * trade-off, surfaced in the UI rather than hidden. See PLAN.md §3.
+ * Rules layer first, OpenRouter only when a crawl produced evidence and keywords
+ * did not already FOUND. Keyword FOUND is a hard fail — no LLM spend, niche is
+ * the matched restricted label. If the LLM call fails, the keyword verdict
+ * stands (PLAN.md §3 / spec §20).
  */
 final class ContentAnalysisPipeline
 {
     public function __construct(
-        private readonly RestrictedContentAnalyzer $rules,
+        private readonly RestrictedContentAnalyzer $analyzer,
         private readonly ContentClassifier $classifier,
     ) {
     }
 
     /**
      * @param  CategoryRules[]  $categories
-     * @param  float  $foundConfidenceThreshold  spec §11 "restricted-content confidence
-     *                                           threshold" — an AI "found" below this is
-     *                                           downgraded to UNCLEAR so a human decides
-     *                                           rather than the domain being auto-rejected.
      */
-    public function analyze(
-        string $domain,
-        CrawlResult $crawl,
-        array $categories,
-        float $foundConfidenceThreshold = 0.7,
-    ): ContentAnalysisResult {
-        $result = $this->rules->analyze($crawl, $categories);
+    public function analyze(string $domain, CrawlResult $crawl, array $categories): ContentAnalysisResult
+    {
+        $rules = $this->analyzer->analyze($crawl, $categories);
+        $threshold = (float) (config('services.ai_classifier.confidence_threshold') ?? 0.7);
 
-        if ($result->status !== ContentStatus::NotFound) {
-            return $result;
+        if ($crawl->status !== CrawlStatus::Completed || $crawl->evidence === []) {
+            return $this->withMeta($rules, analysisSource: 'rules');
         }
 
-        $classification = $this->classifier->classify($domain, $crawl, $categories);
+        if ($rules->status === ContentStatus::Found) {
+            $label = $this->labelFor($rules->category, $categories);
 
-        if (! $classification->success) {
-            return $result->withSource('rules', $classification->errorReason);
-        }
-
-        $result = $result
-            ->withNiche($classification->niche, $classification->nicheConfidence, $classification->nicheReason)
-            ->withSource('rules+ai');
-
-        $confidence = $classification->restrictedConfidence ?? 0.0;
-
-        if ($classification->restrictedStatus === ContentStatus::Found) {
-            return $confidence >= $foundConfidenceThreshold
-                ? $result->withRestricted(
-                    ContentStatus::Found,
-                    $classification->restrictedCategory,
-                    $confidence,
-                    $classification->restrictedReason ?? 'ai_detected_restricted_content',
-                )
-                : $result->withRestricted(
-                    ContentStatus::Unclear,
-                    $classification->restrictedCategory,
-                    $confidence,
-                    'ai_flagged_below_confidence_threshold: '.($classification->restrictedReason ?? ''),
-                );
-        }
-
-        if ($classification->restrictedStatus === ContentStatus::Unclear) {
-            return $result->withRestricted(
-                ContentStatus::Unclear,
-                null,
-                $confidence,
-                $classification->restrictedReason ?? 'ai_could_not_determine_content_policy',
+            return $this->withMeta(
+                $rules,
+                niche: $label,
+                nicheConfidence: $rules->confidence,
+                nicheReason: 'Restricted category from keyword rules; LLM skipped.',
+                analysisSource: 'rules',
             );
         }
 
-        return $result->withRestricted(
-            ContentStatus::NotFound,
-            null,
-            $confidence,
-            'no_restricted_content_found_by_rules_or_ai',
+        $ai = $this->classifier->classify($domain, $crawl, $categories);
+
+        if (! $ai->success) {
+            return $this->withMeta(
+                $rules,
+                analysisSource: 'rules',
+                classifierError: $ai->errorReason,
+            );
+        }
+
+        $status = $rules->status;
+        $category = $rules->category;
+        $confidence = $rules->confidence;
+        $reason = $rules->reason;
+
+        if ($ai->restrictedStatus === ContentStatus::Found) {
+            $aiConfidence = $ai->restrictedConfidence ?? 0.0;
+            if ($aiConfidence >= $threshold) {
+                $status = ContentStatus::Found;
+                $category = $ai->restrictedCategory;
+                $confidence = $aiConfidence;
+                $reason = $ai->restrictedReason ?? 'ai_restricted_content_found';
+            } else {
+                $status = ContentStatus::Unclear;
+                $category = $ai->restrictedCategory;
+                $confidence = $aiConfidence;
+                $reason = 'ai_restricted_content_below_confidence_threshold';
+            }
+        } elseif ($ai->restrictedStatus === ContentStatus::Unclear && $status === ContentStatus::NotFound) {
+            $status = ContentStatus::Unclear;
+            $confidence = $ai->restrictedConfidence ?? 0.0;
+            $reason = $ai->restrictedReason ?? 'ai_content_policy_unclear';
+        }
+
+        return $this->withMeta(
+            new ContentAnalysisResult(
+                status: $status,
+                category: $category,
+                confidence: $confidence,
+                reason: $reason,
+                evidenceRefs: $rules->evidenceRefs,
+            ),
+            niche: $ai->niche,
+            nicheConfidence: $ai->nicheConfidence,
+            nicheReason: $ai->nicheReason,
+            analysisSource: 'rules+ai',
+        );
+    }
+
+    /**
+     * @param  CategoryRules[]  $categories
+     */
+    private function labelFor(?string $slug, array $categories): ?string
+    {
+        if ($slug === null) {
+            return null;
+        }
+
+        foreach ($categories as $category) {
+            if ($category->slug === $slug) {
+                return $category->label;
+            }
+        }
+
+        return $slug;
+    }
+
+    private function withMeta(
+        ContentAnalysisResult $result,
+        ?string $niche = null,
+        ?float $nicheConfidence = null,
+        ?string $nicheReason = null,
+        string $analysisSource = 'rules',
+        ?string $classifierError = null,
+    ): ContentAnalysisResult {
+        return new ContentAnalysisResult(
+            status: $result->status,
+            category: $result->category,
+            confidence: $result->confidence,
+            reason: $result->reason,
+            evidenceRefs: $result->evidenceRefs,
+            niche: $niche ?? $result->niche,
+            nicheConfidence: $nicheConfidence ?? $result->nicheConfidence,
+            nicheReason: $nicheReason ?? $result->nicheReason,
+            analysisSource: $analysisSource,
+            classifierError: $classifierError,
         );
     }
 }

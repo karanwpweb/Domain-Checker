@@ -8,12 +8,10 @@ export interface ContentAnalysis {
   confidence: number | null;
   reason: string;
   evidence_refs: string[] | null;
-  /** The site's actual subject matter, e.g. "Technology". Needs the AI classifier. */
   niche: string | null;
   niche_confidence: number | null;
   niche_reason: string | null;
-  /** "rules" | "rules+ai" — whether the AI layer actually ran. */
-  analysis_source: string | null;
+  analysis_source: "rules" | "rules+ai" | null;
   classifier_error: string | null;
 }
 
@@ -53,6 +51,7 @@ export interface DomainCheck {
   id: number;
   domain: string | null;
   raw_input: string;
+  bulk_job_id?: number | null;
   status: string;
   submitted_at: string | null;
   content_analysis?: ContentAnalysis | null;
@@ -61,9 +60,81 @@ export interface DomainCheck {
   manual_review?: ManualReview | null;
 }
 
+export interface BulkJobCounts {
+  total: number;
+  queued: number;
+  processing: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  pass: number;
+  review: number;
+  fail: number;
+  error: number;
+}
+
+export interface BulkJob {
+  id: number;
+  filename: string;
+  status: string;
+  counts: BulkJobCounts | null;
+  summary: {
+    invalid?: { raw: string; reason: string }[];
+    duplicates?: string[];
+    over_cap?: boolean;
+    max_domains?: number;
+  } | null;
+  cancelled_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 export interface User {
   id: number;
   name: string;
   email: string;
   roles: string[];
 }
+
+export interface QualificationThresholds {
+  dr_min: number;
+  us_traffic_min: number;
+  low_dr_exception_enabled: boolean;
+  exception_worldwide_min: number;
+  exception_us_share_min: number;
+  exception_result: "pass" | "review" | "fail";
+}
+
+export interface RestrictedCategorySetting {
+  id: number;
+  slug: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface ApiCredentialStatus {
+  configured: boolean;
+  source: "settings" | "env" | null;
+  masked_key: string | null;
+  model?: string;
+}
+
+export interface ApiCreditsResult {
+  ok: boolean;
+  message: string;
+  detail?: string | null;
+  units_remaining?: number;
+  usage?: number | null;
+  limit_remaining?: number | null;
+}
+
+export interface AppSettings {
+  qualification_thresholds: QualificationThresholds;
+  restricted_categories: RestrictedCategorySetting[];
+  api_credentials?: {
+    ahrefs: ApiCredentialStatus;
+    semrush: ApiCredentialStatus;
+    openrouter: ApiCredentialStatus;
+  };
+}
+

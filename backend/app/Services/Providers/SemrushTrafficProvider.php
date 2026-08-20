@@ -2,6 +2,7 @@
 
 namespace App\Services\Providers;
 
+use App\Services\Settings\ApiCredentialsService;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -27,6 +28,7 @@ final class SemrushTrafficProvider implements TrafficProvider
 
     public function __construct(
         private readonly ?string $apiKey = null,
+        private readonly ?ApiCredentialsService $credentials = null,
         private readonly int $timeoutSeconds = 15,
         private readonly int $retries = 3,
     ) {
@@ -76,7 +78,9 @@ final class SemrushTrafficProvider implements TrafficProvider
      */
     private function request(string $domain, ?string $database): array
     {
-        $key = $this->apiKey ?? config('services.semrush.key');
+        $key = $this->apiKey
+            ?? $this->credentials?->semrushKey()
+            ?? config('services.semrush.key');
 
         if (empty($key)) {
             return ['success' => false, 'nothingFound' => false, 'error' => 'semrush_api_key_not_configured', 'raw' => null];

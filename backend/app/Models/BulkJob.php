@@ -11,10 +11,12 @@ class BulkJob extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'filename', 'status', 'counts'];
+    protected $fillable = ['user_id', 'filename', 'status', 'counts', 'summary', 'cancelled_at'];
 
     protected $casts = [
         'counts' => 'array',
+        'summary' => 'array',
+        'cancelled_at' => 'datetime',
     ];
 
     public function user(): BelongsTo

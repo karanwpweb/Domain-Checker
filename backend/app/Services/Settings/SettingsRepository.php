@@ -2,9 +2,11 @@
 
 namespace App\Services\Settings;
 
+use App\Models\RestrictedCategory;
 use App\Models\Setting;
 use App\Services\Qualification\QualificationThresholds;
 use App\Services\Qualification\Verdict;
+use Illuminate\Support\Collection;
 
 final class SettingsRepository
 {
@@ -24,5 +26,40 @@ final class SettingsRepository
             exceptionUsShareMin: (float) ($stored['exception_us_share_min'] ?? 0.10),
             exceptionResult: Verdict::from($stored['exception_result'] ?? 'review'),
         );
+    }
+
+    public function saveQualificationThresholds(QualificationThresholds $thresholds, ?int $updatedBy): QualificationThresholds
+    {
+        Setting::query()->updateOrCreate(
+            ['key' => 'qualification_thresholds'],
+            [
+                'value' => $thresholds->toArray(),
+                'updated_by' => $updatedBy,
+            ],
+        );
+
+        return $thresholds;
+    }
+
+    /**
+     * @return Collection<int, RestrictedCategory>
+     */
+    public function restrictedCategories(): Collection
+    {
+        return RestrictedCategory::query()
+            ->orderBy('label')
+            ->get(['id', 'slug', 'label', 'enabled']);
+    }
+
+    /**
+     * @param  array<int, array{id: int, enabled: bool}>  $categories
+     */
+    public function saveRestrictedCategoryEnabled(array $categories): void
+    {
+        foreach ($categories as $category) {
+            RestrictedCategory::query()
+                ->whereKey($category['id'])
+                ->update(['enabled' => $category['enabled']]);
+        }
     }
 }

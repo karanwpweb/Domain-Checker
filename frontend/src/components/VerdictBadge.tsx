@@ -1,12 +1,12 @@
 import type { Verdict } from "@/lib/types";
 
 const STYLES: Record<Verdict, string> = {
-  pass: "bg-emerald-100 text-emerald-800 ring-emerald-600/20 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-400/30",
+  pass: "bg-[var(--pass-bg)] text-[var(--pass)] ring-[color-mix(in_srgb,var(--pass)_25%,transparent)]",
   review:
-    "bg-amber-100 text-amber-900 ring-amber-600/20 dark:bg-amber-950 dark:text-amber-300 dark:ring-amber-400/30",
-  fail: "bg-rose-100 text-rose-800 ring-rose-600/20 dark:bg-rose-950 dark:text-rose-300 dark:ring-rose-400/30",
+    "bg-[var(--review-bg)] text-[var(--review)] ring-[color-mix(in_srgb,var(--review)_25%,transparent)]",
+  fail: "bg-[var(--fail-bg)] text-[var(--fail)] ring-[color-mix(in_srgb,var(--fail)_25%,transparent)]",
   error:
-    "bg-slate-200 text-slate-800 ring-slate-600/20 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-400/30",
+    "bg-[var(--surface-2)] text-[var(--ink-soft)] ring-[color-mix(in_srgb,var(--ink-faint)_25%,transparent)]",
 };
 
 export function VerdictBadge({
@@ -18,8 +18,8 @@ export function VerdictBadge({
 }) {
   return (
     <span
-      className={`inline-flex items-center rounded-md font-semibold uppercase tracking-wide ring-1 ring-inset ${
-        large ? "px-3 py-1 text-base" : "px-2 py-0.5 text-xs"
+      className={`inline-flex items-center rounded-full font-semibold uppercase tracking-[0.08em] ring-1 ring-inset ${
+        large ? "px-3.5 py-1.5 text-sm" : "px-2.5 py-1 text-[11px]"
       } ${STYLES[verdict]}`}
     >
       {verdict}

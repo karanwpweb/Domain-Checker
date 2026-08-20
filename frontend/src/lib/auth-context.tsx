@@ -10,7 +10,7 @@ interface AuthState {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
-  can: (action: "submit" | "review") => boolean;
+  can: (action: "submit" | "review" | "settings") => boolean;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -50,10 +50,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     router.push("/login");
   }, [router]);
 
-  // Mirrors the route middleware in routes/api.php: Viewer is read-only.
+  // Mirrors routes/api.php: Viewer is read-only; Settings is Admin-only.
   const can = useCallback(
-    (_action: "submit" | "review") =>
-      Boolean(user?.roles.some((r) => r === "Admin" || r === "SEO Team Member")),
+    (action: "submit" | "review" | "settings") => {
+      if (!user) return false;
+      if (action === "settings") return user.roles.includes("Admin");
+      return user.roles.some((r) => r === "Admin" || r === "SEO Team Member");
+    },
     [user],
   );
 

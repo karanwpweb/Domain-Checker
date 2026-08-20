@@ -13,8 +13,17 @@ class DomainContentAnalysis extends Model
     protected $table = 'domain_content_analysis';
 
     protected $fillable = [
-        'domain_check_id', 'category', 'status', 'confidence', 'reason', 'evidence_refs',
-        'niche', 'niche_confidence', 'niche_reason', 'analysis_source', 'classifier_error',
+        'domain_check_id',
+        'category',
+        'status',
+        'confidence',
+        'reason',
+        'evidence_refs',
+        'niche',
+        'niche_confidence',
+        'niche_reason',
+        'analysis_source',
+        'classifier_error',
     ];
 
     protected $casts = [

@@ -2,6 +2,7 @@
 
 namespace App\Services\Providers;
 
+use App\Services\Settings\ApiCredentialsService;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -17,6 +18,7 @@ final class AhrefsDomainRatingProvider implements DomainRatingProvider
 
     public function __construct(
         private readonly ?string $apiKey = null,
+        private readonly ?ApiCredentialsService $credentials = null,
         private readonly int $timeoutSeconds = 10,
         private readonly int $retries = 3,
     ) {
@@ -24,7 +26,9 @@ final class AhrefsDomainRatingProvider implements DomainRatingProvider
 
     public function getDomainRating(string $domain): DomainRatingResult
     {
-        $key = $this->apiKey ?? config('services.ahrefs.key');
+        $key = $this->apiKey
+            ?? $this->credentials?->ahrefsKey()
+            ?? config('services.ahrefs.key');
 
         if (empty($key)) {
             return DomainRatingResult::failed('ahrefs_api_key_not_configured');

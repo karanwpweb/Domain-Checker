@@ -43,12 +43,13 @@ return [
         'key' => env('SEMRUSH_API_KEY'),
     ],
 
-    // Content/niche classification. Kept behind the ContentClassifier interface so the
-    // provider can be swapped without touching the analyzer or orchestrator.
-    'openai' => [
-        'key' => env('OPENAI_API_KEY'),
-        'model' => env('OPENAI_MODEL', 'gpt-4.1-mini'),
-        'timeout' => env('OPENAI_TIMEOUT', 30),
+    'ai_classifier' => [
+        'provider' => env('AI_CLASSIFIER_PROVIDER', 'openrouter'),
+        'key' => env('AI_CLASSIFIER_API_KEY', env('OPENROUTER_API_KEY')),
+        'model' => env('OPENROUTER_MODEL', 'openai/gpt-4.1-mini'),
+        'base_url' => env('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1'),
+        'timeout' => (int) env('OPENROUTER_TIMEOUT', 45),
+        'confidence_threshold' => (float) env('AI_CLASSIFIER_CONFIDENCE_THRESHOLD', 0.7),
     ],
 
 ];

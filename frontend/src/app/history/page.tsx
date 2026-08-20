@@ -5,12 +5,20 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { RequireAuth } from "@/components/RequireAuth";
 import { VerdictBadge } from "@/components/VerdictBadge";
-import type { DomainCheck } from "@/lib/types";
+import {
+  Alert,
+  EmptyState,
+  fieldClass,
+  PageHeader,
+  panelClass,
+} from "@/components/ui";
+import type { BulkJob, DomainCheck } from "@/lib/types";
 
 const VERDICTS = ["", "pass", "review", "fail", "error"] as const;
 
 function History() {
   const [checks, setChecks] = useState<DomainCheck[]>([]);
+  const [batches, setBatches] = useState<BulkJob[]>([]);
   const [verdict, setVerdict] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -19,8 +27,12 @@ function History() {
     setLoading(true);
     setError(null);
     try {
-      const response = await api.listChecks(verdict ? { verdict } : {});
-      setChecks(response.data);
+      const [checksResponse, batchesResponse] = await Promise.all([
+        api.listChecks(verdict ? { verdict } : {}),
+        api.listBulkJobs(),
+      ]);
+      setChecks(checksResponse.data);
+      setBatches(batchesResponse.data);
     } catch {
       setError("Could not load history. Is the backend running?");
     } finally {
@@ -33,104 +45,180 @@ function History() {
   }, [load]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="mb-1 text-2xl font-semibold">History</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Every check that has been run, newest first.
-          </p>
-        </div>
-
-        <label className="text-sm">
-          <span className="mr-2 text-slate-500 dark:text-slate-400">Verdict</span>
-          <select
-            value={verdict}
-            onChange={(e) => setVerdict(e.target.value)}
-            className="rounded border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900"
-          >
-            {VERDICTS.map((v) => (
-              <option key={v} value={v}>
-                {v === "" ? "All" : v}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      {error && (
-        <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-950 dark:text-rose-300">
-          {error}
-        </p>
-      )}
-
-      {loading ? (
-        <p className="text-sm text-slate-500">Loading…</p>
-      ) : checks.length === 0 ? (
-        <p className="text-sm text-slate-500">
-          No checks yet.{" "}
-          <Link href="/check" className="text-blue-600 hover:underline dark:text-blue-400">
-            Run one
-          </Link>
-          .
-        </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <tr>
-                <th className="py-2 pr-4">Domain</th>
-                <th className="py-2 pr-4">Niche</th>
-                <th className="py-2 pr-4">Verdict</th>
-                <th className="py-2 pr-4 text-right">DR</th>
-                <th className="py-2 pr-4 text-right">US traffic</th>
-                <th className="py-2 pr-4">Reason</th>
-                <th className="py-2">Checked</th>
-              </tr>
-            </thead>
-            <tbody>
-              {checks.map((check) => (
-                <tr
-                  key={check.id}
-                  className="border-b border-slate-100 last:border-0 dark:border-slate-900"
-                >
-                  <td className="py-2 pr-4 font-mono">
-                    {check.domain ?? check.raw_input}
-                  </td>
-                  <td className="py-2 pr-4">
-                    {check.content_analysis?.niche ? (
-                      <span className="inline-flex items-center rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                        {check.content_analysis.niche}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-400">—</span>
-                    )}
-                  </td>
-                  <td className="py-2 pr-4">
-                    {check.qualification ? (
-                      <VerdictBadge verdict={check.qualification.automated_status} />
-                    ) : (
-                      <span className="text-xs text-slate-500">{check.status}</span>
-                    )}
-                  </td>
-                  <td className="py-2 pr-4 text-right">{check.metrics?.dr ?? "—"}</td>
-                  <td className="py-2 pr-4 text-right">
-                    {check.metrics?.us_traffic?.toLocaleString("en-US") ?? "—"}
-                  </td>
-                  <td className="py-2 pr-4 text-xs text-slate-600 dark:text-slate-400">
-                    {check.qualification?.reason ?? "—"}
-                  </td>
-                  <td className="py-2 text-xs text-slate-500">
-                    {check.submitted_at
-                      ? new Date(check.submitted_at).toLocaleString()
-                      : "—"}
-                  </td>
-                </tr>
+    <div className="space-y-8">
+      <PageHeader
+        title="History"
+        description="Batches and individual checks, newest first."
+        action={
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-[var(--ink-soft)]">Verdict</span>
+            <select
+              value={verdict}
+              onChange={(e) => setVerdict(e.target.value)}
+              className={`${fieldClass} w-auto min-w-28 py-2`}
+            >
+              {VERDICTS.map((v) => (
+                <option key={v} value={v}>
+                  {v === "" ? "All" : v}
+                </option>
               ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+            </select>
+          </label>
+        }
+      />
+
+      {error && <Alert>{error}</Alert>}
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold tracking-tight">Batches</h2>
+        {loading ? (
+          <p className="text-sm text-[var(--ink-soft)]">Loading…</p>
+        ) : batches.length === 0 ? (
+          <EmptyState>
+            No batches yet.{" "}
+            <Link href="/check" className="font-medium text-[var(--accent-strong)] hover:underline">
+              Paste a list or upload a sheet
+            </Link>
+            .
+          </EmptyState>
+        ) : (
+          <div className={`${panelClass} overflow-hidden`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b border-[var(--rule)] bg-[var(--surface-2)]/60 text-left text-[11px] uppercase tracking-[0.08em] text-[var(--ink-faint)]">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Batch</th>
+                    <th className="px-4 py-3 font-medium">Source</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 text-right font-medium">Progress</th>
+                    <th className="px-4 py-3 font-medium">Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {batches.map((job) => {
+                    const total = job.counts?.total ?? 0;
+                    const done =
+                      (job.counts?.completed ?? 0) +
+                      (job.counts?.failed ?? 0) +
+                      (job.counts?.cancelled ?? 0);
+                    return (
+                      <tr
+                        key={job.id}
+                        className="border-b border-[var(--rule)] last:border-0 hover:bg-[var(--surface-2)]/40"
+                      >
+                        <td className="px-4 py-3.5">
+                          <Link
+                            href={`/bulk/${job.id}`}
+                            className="font-medium text-[var(--accent-strong)] hover:underline"
+                          >
+                            #{job.id}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3.5 text-[var(--ink-soft)]">{job.filename}</td>
+                        <td className="px-4 py-3.5 text-xs capitalize text-[var(--ink-soft)]">
+                          {job.status}
+                        </td>
+                        <td className="px-4 py-3.5 text-right tabular-nums text-[var(--ink-soft)]">
+                          {done}/{total}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-[var(--ink-faint)]">
+                          {job.created_at
+                            ? new Date(job.created_at).toLocaleString()
+                            : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold tracking-tight">Checks</h2>
+        {loading ? (
+          <p className="text-sm text-[var(--ink-soft)]">Loading…</p>
+        ) : checks.length === 0 ? (
+          <EmptyState>
+            No checks yet.{" "}
+            <Link href="/check" className="font-medium text-[var(--accent-strong)] hover:underline">
+              Run one
+            </Link>
+            .
+          </EmptyState>
+        ) : (
+          <div className={`${panelClass} overflow-hidden`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b border-[var(--rule)] bg-[var(--surface-2)]/60 text-left text-[11px] uppercase tracking-[0.08em] text-[var(--ink-faint)]">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Domain</th>
+                    <th className="px-4 py-3 font-medium">Batch</th>
+                    <th className="px-4 py-3 font-medium">Verdict</th>
+                    <th className="px-4 py-3 font-medium">Category</th>
+                    <th className="px-4 py-3 text-right font-medium">DR</th>
+                    <th className="px-4 py-3 text-right font-medium">US traffic</th>
+                    <th className="px-4 py-3 font-medium">Checked</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {checks.map((check) => (
+                    <tr
+                      key={check.id}
+                      className="border-b border-[var(--rule)] last:border-0 hover:bg-[var(--surface-2)]/40"
+                    >
+                      <td className="px-4 py-3.5">
+                        <Link
+                          href={`/checks/${check.id}`}
+                          className="font-mono text-[13px] text-[var(--accent-strong)] hover:underline"
+                        >
+                          {check.domain ?? check.raw_input}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {check.bulk_job_id ? (
+                          <Link
+                            href={`/bulk/${check.bulk_job_id}`}
+                            className="text-xs text-[var(--accent-strong)] hover:underline"
+                          >
+                            #{check.bulk_job_id}
+                          </Link>
+                        ) : (
+                          <span className="text-xs text-[var(--ink-faint)]">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {check.qualification ? (
+                          <VerdictBadge verdict={check.qualification.automated_status} />
+                        ) : (
+                          <span className="text-xs text-[var(--ink-faint)]">{check.status}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-[var(--ink-soft)]">
+                        {check.content_analysis?.niche ??
+                          (check.content_analysis?.classifier_error ? "Unavailable" : "—")}
+                      </td>
+                      <td className="px-4 py-3.5 text-right tabular-nums">
+                        {check.metrics?.dr ?? "—"}
+                      </td>
+                      <td className="px-4 py-3.5 text-right tabular-nums">
+                        {check.metrics?.us_traffic?.toLocaleString("en-US") ?? "—"}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-[var(--ink-faint)]">
+                        {check.submitted_at
+                          ? new Date(check.submitted_at).toLocaleString()
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -3,49 +3,62 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { secondaryBtnClass } from "./ui";
 
 const LINKS = [
-  { href: "/check", label: "Check domain" },
+  { href: "/check", label: "Check" },
   { href: "/history", label: "History" },
-  { href: "/review", label: "Review queue" },
+  { href: "/review", label: "Review" },
+  { href: "/settings", label: "Settings", adminOnly: true },
 ] as const;
 
 export function Nav() {
-  const { user, logout } = useAuth();
+  const { user, logout, can } = useAuth();
   const pathname = usePathname();
 
   if (!user) return null;
 
   return (
-    <header className="border-b border-slate-200 dark:border-slate-800">
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-        <span className="font-semibold">Domain Checker</span>
+    <header className="sticky top-0 z-20 border-b border-[var(--rule)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] backdrop-blur-xl">
+      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3.5 sm:px-6">
+        <Link href="/check" className="group flex items-center gap-2.5">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-xs font-bold tracking-tight text-white dark:text-[#042f2e]">
+            DC
+          </span>
+          <span className="text-sm font-semibold tracking-tight text-[var(--foreground)]">
+            Domain Checker
+          </span>
+        </Link>
 
-        <nav className="flex gap-4 text-sm">
-          {LINKS.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className={
-                pathname === link.href
-                  ? "font-medium text-blue-700 dark:text-blue-400"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-              }
-            >
-              {link.label}
-            </Link>
-          ))}
+        <nav className="flex flex-wrap gap-1 text-sm">
+          {LINKS.filter((link) => !("adminOnly" in link && link.adminOnly) || can("settings")).map(
+            (link) => {
+              const active = pathname === link.href;
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={`rounded-lg px-3 py-1.5 transition ${
+                    active
+                      ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-strong)]"
+                      : "text-[var(--ink-soft)] hover:bg-[var(--surface-2)] hover:text-[var(--foreground)]"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            },
+          )}
         </nav>
 
         <div className="ml-auto flex items-center gap-3 text-sm">
-          <span className="text-slate-500 dark:text-slate-400">
-            {user.name}
-            {user.roles.length > 0 && ` · ${user.roles.join(", ")}`}
-          </span>
-          <button
-            onClick={() => logout()}
-            className="rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-900"
-          >
+          <div className="hidden text-right sm:block">
+            <p className="font-medium text-[var(--foreground)]">{user.name}</p>
+            {user.roles.length > 0 && (
+              <p className="text-xs text-[var(--ink-faint)]">{user.roles.join(", ")}</p>
+            )}
+          </div>
+          <button onClick={() => logout()} className={secondaryBtnClass}>
             Sign out
           </button>
         </div>

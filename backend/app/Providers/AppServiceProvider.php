@@ -3,12 +3,13 @@
 namespace App\Providers;
 
 use App\Services\ContentAnalysis\ContentClassifier;
-use App\Services\ContentAnalysis\OpenAiContentClassifier;
+use App\Services\ContentAnalysis\OpenRouterContentClassifier;
 use App\Services\Crawler\DomainCrawler;
 use App\Services\Providers\AhrefsDomainRatingProvider;
 use App\Services\Providers\DomainRatingProvider;
 use App\Services\Providers\SemrushTrafficProvider;
 use App\Services\Providers\TrafficProvider;
+use App\Services\Settings\ApiCredentialsService;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -18,9 +19,23 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bind(DomainRatingProvider::class, AhrefsDomainRatingProvider::class);
-        $this->app->bind(TrafficProvider::class, SemrushTrafficProvider::class);
-        $this->app->bind(ContentClassifier::class, OpenAiContentClassifier::class);
+        $this->app->bind(DomainRatingProvider::class, function ($app) {
+            return new AhrefsDomainRatingProvider(
+                credentials: $app->make(ApiCredentialsService::class),
+            );
+        });
+
+        $this->app->bind(TrafficProvider::class, function ($app) {
+            return new SemrushTrafficProvider(
+                credentials: $app->make(ApiCredentialsService::class),
+            );
+        });
+
+        $this->app->bind(ContentClassifier::class, function ($app) {
+            return new OpenRouterContentClassifier(
+                credentials: $app->make(ApiCredentialsService::class),
+            );
+        });
 
         $this->app->bind(DomainCrawler::class, fn () => new DomainCrawler(
             maxPages: config('crawler.max_pages'),

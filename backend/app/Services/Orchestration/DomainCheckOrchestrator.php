@@ -38,7 +38,7 @@ final class DomainCheckOrchestrator
     public function __construct(
         private readonly DomainNormalizer $normalizer,
         private readonly DomainCrawler $crawler,
-        private readonly ContentAnalysisPipeline $contentAnalyzer,
+        private readonly ContentAnalysisPipeline $contentPipeline,
         private readonly CategoryRulesRepository $categoryRules,
         private readonly DomainRatingProvider $ratingProvider,
         private readonly TrafficProvider $trafficProvider,
@@ -73,7 +73,7 @@ final class DomainCheckOrchestrator
 
         $crawl = $this->crawler->crawl($domain->normalized_domain);
 
-        $contentResult = $this->contentAnalyzer->analyze(
+        $contentResult = $this->contentPipeline->analyze(
             $domain->normalized_domain,
             $crawl,
             $this->categoryRules->enabledCategories(),

@@ -2,7 +2,9 @@
 
 namespace App\Jobs;
 
+use App\Models\BulkJob;
 use App\Models\DomainCheck;
+use App\Services\Bulk\BulkJobService;
 use App\Services\Orchestration\DomainCheckOrchestrator;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -18,8 +20,6 @@ class ProcessDomainCheckJob implements ShouldQueue
     }
 
     /**
-     * spec §8: retry transient failures with backoff rather than failing the check outright.
-     *
      * @return array<int, int>
      */
     public function backoff(): array
@@ -27,15 +27,51 @@ class ProcessDomainCheckJob implements ShouldQueue
         return [10, 30, 60];
     }
 
-    public function handle(DomainCheckOrchestrator $orchestrator): void
+    public function handle(DomainCheckOrchestrator $orchestrator, BulkJobService $bulkJobs): void
     {
-        $check = DomainCheck::findOrFail($this->domainCheckId);
+        $check = DomainCheck::find($this->domainCheckId);
+        if ($check === null) {
+            return;
+        }
+
+        if ($check->status === 'cancelled') {
+            return;
+        }
+
+        if ($check->bulk_job_id) {
+            $bulk = BulkJob::query()->find($check->bulk_job_id);
+            if ($bulk && $bulk->status === 'cancelled') {
+                $check->update(['status' => 'cancelled']);
+                $bulkJobs->refreshCounts($bulk);
+
+                return;
+            }
+        }
 
         $orchestrator->process($check);
+
+        if ($check->bulk_job_id) {
+            $bulk = BulkJob::query()->find($check->bulk_job_id);
+            if ($bulk) {
+                $bulkJobs->refreshCounts($bulk);
+            }
+        }
     }
 
     public function failed(\Throwable $exception): void
     {
-        DomainCheck::query()->whereKey($this->domainCheckId)->update(['status' => 'failed_technical_check']);
+        $check = DomainCheck::query()->whereKey($this->domainCheckId)->first();
+        if ($check === null || $check->status === 'cancelled') {
+            return;
+        }
+
+        $check->update(['status' => 'failed_technical_check']);
+
+        if ($check->bulk_job_id) {
+            $bulk = BulkJob::query()->find($check->bulk_job_id);
+            if ($bulk) {
+                app(BulkJobService::class)->refreshCounts($bulk);
+            }
+        }
     }
 }

@@ -1,4 +1,4 @@
-import type { DomainCheck, User } from "./types";
+import type { AppSettings, BulkJob, DomainCheck, User, ApiCreditsResult } from "./types";
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api";
@@ -30,15 +30,18 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
+  if (!isFormData && !headers.has("Content-Type") && init.body) {
+    headers.set("Content-Type", "application/json");
+  }
 
   const response = await fetch(`${BASE_URL}${path}`, {
     ...init,
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
+    headers,
   });
 
   if (response.status === 204) {
@@ -106,6 +109,71 @@ export const api = {
     return request<{ data: DomainCheck }>(`/domain-checks/${id}/review`, {
       method: "POST",
       body: JSON.stringify({ decision, notes }),
+    });
+  },
+
+  async getSettings() {
+    return request<{ data: AppSettings }>("/settings");
+  },
+
+  async updateSettings(settings: AppSettings & {
+    api_credentials?: {
+      ahrefs_api_key?: string | null;
+      semrush_api_key?: string | null;
+      openrouter_api_key?: string | null;
+      openrouter_model?: string | null;
+    };
+  }) {
+    return request<{ data: AppSettings }>("/settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    });
+  },
+
+  async checkApiCredits() {
+    return request<{
+      data: {
+        ahrefs: ApiCreditsResult;
+        semrush: ApiCreditsResult;
+        openrouter: ApiCreditsResult;
+      };
+    }>("/settings/api-credits", { method: "POST" });
+  },
+
+  sampleBulkUrl() {
+    return `${BASE_URL}/bulk-jobs/sample`;
+  },
+
+  async listBulkJobs() {
+    return request<Paginated<BulkJob>>("/bulk-jobs");
+  },
+
+  async getBulkJob(id: number) {
+    return request<{
+      data: BulkJob;
+      domain_checks: Paginated<DomainCheck>;
+    }>(`/bulk-jobs/${id}`);
+  },
+
+  async createBulkFromPaste(domains: string) {
+    return request<{ data: BulkJob }>("/bulk-jobs", {
+      method: "POST",
+      body: JSON.stringify({ domains }),
+    });
+  },
+
+  async createBulkFromFile(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ data: BulkJob }>("/bulk-jobs", {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  async cancelBulkJob(id: number) {
+    return request<{ data: BulkJob }>(`/bulk-jobs/${id}/cancel`, {
+      method: "POST",
     });
   },
 };

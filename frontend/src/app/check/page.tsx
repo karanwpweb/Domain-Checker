@@ -1,11 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { api, ApiError, getToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { RequireAuth } from "@/components/RequireAuth";
 import { CheckResult } from "@/components/CheckResult";
+import {
+  Alert,
+  EmptyState,
+  fieldClass,
+  monoFieldClass,
+  PageHeader,
+  panelClass,
+  primaryBtnClass,
+  secondaryBtnClass,
+} from "@/components/ui";
 import type { DomainCheck } from "@/lib/types";
+
+type Mode = "single" | "paste" | "sheet";
 
 const STATUS_LABELS: Record<string, string> = {
   queued: "Queued — waiting for a worker",
@@ -14,16 +28,56 @@ const STATUS_LABELS: Record<string, string> = {
   failed_technical_check: "Failed technical check",
 };
 
+function ModeTabs({
+  mode,
+  onChange,
+}: {
+  mode: Mode;
+  onChange: (mode: Mode) => void;
+}) {
+  const tabs: { id: Mode; label: string }[] = [
+    { id: "single", label: "Single" },
+    { id: "paste", label: "Paste list" },
+    { id: "sheet", label: "Upload sheet" },
+  ];
+
+  return (
+    <div className="inline-flex rounded-xl border border-[var(--rule)] bg-[var(--surface-2)]/50 p-1">
+      {tabs.map((tab) => (
+        <button
+          key={tab.id}
+          type="button"
+          onClick={() => onChange(tab.id)}
+          className={`rounded-lg px-3.5 py-1.5 text-sm transition ${
+            mode === tab.id
+              ? "bg-[var(--surface)] font-semibold text-[var(--foreground)] shadow-sm"
+              : "text-[var(--ink-soft)] hover:text-[var(--foreground)]"
+          }`}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function Checker() {
   const { can } = useAuth();
+  const router = useRouter();
+  const [mode, setMode] = useState<Mode>("single");
   const [domain, setDomain] = useState("");
+  const [paste, setPaste] = useState("");
+  const [file, setFile] = useState<File | null>(null);
   const [check, setCheck] = useState<DomainCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [lastBulkId, setLastBulkId] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // The check runs on a queue worker, so the result arrives asynchronously —
-  // poll until the backend reports a terminal status.
+  useEffect(() => {
+    setLastBulkId(window.localStorage.getItem("domain_checker_last_bulk_id"));
+  }, []);
+
   useEffect(() => {
     if (!check || check.status === "completed" || check.status === "failed_technical_check") {
       if (pollRef.current) clearInterval(pollRef.current);
@@ -35,7 +89,7 @@ function Checker() {
         const { data } = await api.getCheck(check.id);
         setCheck(data);
       } catch {
-        /* keep polling — a transient failure shouldn't kill the view */
+        /* keep polling */
       }
     }, 2000);
 
@@ -44,7 +98,7 @@ function Checker() {
     };
   }, [check]);
 
-  async function onSubmit(event: React.FormEvent) {
+  async function onSingleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
     setCheck(null);
@@ -64,62 +118,172 @@ function Checker() {
     }
   }
 
+  async function onBulkSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const { data } =
+        mode === "sheet" && file
+          ? await api.createBulkFromFile(file)
+          : await api.createBulkFromPaste(paste);
+
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("domain_checker_last_bulk_id", String(data.id));
+        setLastBulkId(String(data.id));
+      }
+      router.push(`/bulk/${data.id}`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? (err.errors?.domains?.[0] ?? err.errors?.file?.[0] ?? err.message)
+          : "Could not reach the API. Is the backend running?",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function downloadSample() {
+    const token = getToken();
+    const url = api.sampleBulkUrl();
+    fetch(url, {
+      headers: {
+        Accept: "text/csv",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("download failed");
+        const blob = await res.blob();
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = href;
+        a.download = "domain-checker-sample.csv";
+        a.click();
+        URL.revokeObjectURL(href);
+      })
+      .catch(() => setError("Could not download the sample file."));
+  }
+
   const pending =
     check && check.status !== "completed" && check.status !== "failed_technical_check";
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="mb-1 text-2xl font-semibold">Check a domain</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Enter a domain or URL — it will be normalized to the root domain automatically.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Check domains"
+        description="Run one domain, paste a list, or upload a spreadsheet. Multi runs are queued and survive page reload."
+        action={<ModeTabs mode={mode} onChange={setMode} />}
+      />
+
+      {lastBulkId && mode !== "single" && (
+        <Alert tone="info">
+          Resume your last batch:{" "}
+          <Link href={`/bulk/${lastBulkId}`} className="font-medium underline">
+            Open batch #{lastBulkId}
+          </Link>
+        </Alert>
+      )}
 
       {!can("submit") ? (
-        <p className="rounded bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-          Your role is read-only. You can browse history and results, but not submit new
-          checks.
-        </p>
-      ) : (
-        <form onSubmit={onSubmit} className="flex flex-wrap gap-2">
-          <input
-            type="text"
+        <Alert tone="warn">
+          Your role is read-only. You can browse history and results, but not submit checks.
+        </Alert>
+      ) : mode === "single" ? (
+        <form
+          key="single"
+          onSubmit={onSingleSubmit}
+          className={`${panelClass} p-4 sm:p-5`}
+        >
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <input
+              type="text"
+              required
+              placeholder="example.com"
+              value={domain}
+              onChange={(e) => setDomain(e.target.value)}
+              className={`min-w-0 flex-1 ${monoFieldClass}`}
+            />
+            <button type="submit" disabled={submitting} className={primaryBtnClass}>
+              {submitting ? "Submitting…" : "Check domain"}
+            </button>
+          </div>
+        </form>
+      ) : mode === "paste" ? (
+        <form
+          key="paste"
+          onSubmit={onBulkSubmit}
+          className={`${panelClass} space-y-4 p-4 sm:p-5`}
+        >
+          <textarea
             required
-            placeholder="example.com"
-            value={domain}
-            onChange={(e) => setDomain(e.target.value)}
-            className="min-w-64 flex-1 rounded border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-900"
+            rows={8}
+            placeholder={"example.com\nwikipedia.org\nhttps://www.nytimes.com/"}
+            value={paste}
+            onChange={(e) => setPaste(e.target.value)}
+            className={`${monoFieldClass} min-h-40`}
           />
+          <p className="text-xs text-[var(--ink-faint)]">
+            One domain per line, or separate with commas. Max 500 domains per batch.
+          </p>
+          <button type="submit" disabled={submitting} className={primaryBtnClass}>
+            {submitting ? "Starting…" : "Start batch"}
+          </button>
+        </form>
+      ) : (
+        <form
+          key="sheet"
+          onSubmit={onBulkSubmit}
+          className={`${panelClass} space-y-4 p-4 sm:p-5`}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="file"
+              accept=".csv,.txt,.xlsx,.xls"
+              required
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className={`${fieldClass} max-w-md file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--accent-soft)] file:px-3 file:py-1.5 file:text-sm file:font-medium`}
+            />
+            <button type="button" onClick={downloadSample} className={secondaryBtnClass}>
+              Download sample CSV
+            </button>
+          </div>
+          <p className="text-xs text-[var(--ink-faint)]">
+            CSV or Excel (.xlsx). Prefer a <code className="font-mono">domain</code> column.
+            Max 500 rows.
+          </p>
           <button
             type="submit"
-            disabled={submitting}
-            className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+            disabled={submitting || !file}
+            className={primaryBtnClass}
           >
-            {submitting ? "Submitting…" : "Check"}
+            {submitting ? "Uploading…" : "Upload and start"}
           </button>
         </form>
       )}
 
-      {error && (
-        <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-950 dark:text-rose-300">
-          {error}
-        </p>
-      )}
+      {error && <Alert>{error}</Alert>}
 
-      {pending && (
-        <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
-          <p className="text-sm font-medium">
-            {STATUS_LABELS[check.status] ?? check.status}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Requires a queue worker to be running:{" "}
-            <code className="font-mono">php artisan queue:work</code>
-          </p>
+      {mode === "single" && pending && (
+        <div className={`${panelClass} p-5`}>
+          <div className="flex items-center gap-3">
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--accent)]" />
+            <p className="text-sm font-medium">{STATUS_LABELS[check.status] ?? check.status}</p>
+          </div>
         </div>
       )}
 
-      {check && !pending && <CheckResult check={check} />}
+      {mode === "single" && check && !pending && (
+        <div className={`${panelClass} p-4 sm:p-6`}>
+          <CheckResult check={check} />
+        </div>
+      )}
+
+      {mode === "single" && !check && !error && can("submit") && (
+        <EmptyState>Results will show here after you check a domain.</EmptyState>
+      )}
     </div>
   );
 }

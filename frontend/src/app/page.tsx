@@ -13,5 +13,5 @@ export default function Home() {
     router.replace(user ? "/check" : "/login");
   }, [user, loading, router]);
 
-  return <p className="text-sm text-slate-500">Loading…</p>;
+  return <p className="text-sm text-[var(--ink-soft)]">Loading…</p>;
 }
