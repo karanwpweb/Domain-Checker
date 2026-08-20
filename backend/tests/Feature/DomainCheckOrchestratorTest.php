@@ -60,6 +60,7 @@ class DomainCheckOrchestratorTest extends TestCase
     {
         Http::fake([
             'https://good-example.com/' => Http::response('<html><body>A perfectly normal SaaS blog.</body></html>', 200),
+            'api.openai.com/*' => $this->fakeClassification('Software'),
             'api.ahrefs.com/*' => Http::response(['domain_rating' => ['domain_rating' => 70]], 200),
             'api.semrush.com/*' => Http::response("Database;Organic Traffic\nus;5000", 200),
         ]);
@@ -70,8 +71,64 @@ class DomainCheckOrchestratorTest extends TestCase
         $this->assertSame(70, $check->metrics->dr);
         $this->assertSame(5000, $check->metrics->us_traffic);
         $this->assertNull($check->metrics->worldwide_traffic);
+        $this->assertSame('Software', $check->contentAnalysis->niche);
 
-        Http::assertSentCount(3); // homepage + DR + US traffic only — no worldwide call
+        // homepage + classification + DR + US traffic. No worldwide call: DR clears the
+        // minimum, so worldwide traffic cannot change the verdict.
+        Http::assertSentCount(4);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'semrush')
+            && ! str_contains($request->url(), 'database=us'));
+    }
+
+    public function test_niche_is_recorded_for_a_clean_domain(): void
+    {
+        Http::fake([
+            'https://niche-example.com/' => Http::response('<html><body>Reviews of espresso machines.</body></html>', 200),
+            'api.openai.com/*' => $this->fakeClassification('Coffee Equipment', 0.91),
+            'api.ahrefs.com/*' => Http::response(['domain_rating' => ['domain_rating' => 61]], 200),
+            'api.semrush.com/*' => Http::response("Database;Organic Traffic\nus;4000", 200),
+        ]);
+
+        $check = app(DomainCheckOrchestrator::class)->run('niche-example.com');
+
+        $this->assertSame('Coffee Equipment', $check->contentAnalysis->niche);
+        $this->assertSame(0.91, $check->contentAnalysis->niche_confidence);
+        $this->assertSame('rules+ai', $check->contentAnalysis->analysis_source);
+        $this->assertNull($check->contentAnalysis->classifier_error);
+    }
+
+    public function test_a_check_still_completes_when_openai_has_no_quota(): void
+    {
+        // The project's OpenAI key currently has no billing, so this is the live path:
+        // no niche, but the check must still produce a real verdict.
+        Http::fake([
+            'https://noquota-example.com/' => Http::response('<html><body>A gardening blog.</body></html>', 200),
+            'api.openai.com/*' => Http::response(['error' => ['code' => 'insufficient_quota']], 429),
+            'api.ahrefs.com/*' => Http::response(['domain_rating' => ['domain_rating' => 64]], 200),
+            'api.semrush.com/*' => Http::response("Database;Organic Traffic\nus;9000", 200),
+        ]);
+
+        $check = app(DomainCheckOrchestrator::class)->run('noquota-example.com');
+
+        $this->assertSame('pass', $check->qualificationResult->automated_status);
+        $this->assertNull($check->contentAnalysis->niche);
+        $this->assertSame('rules', $check->contentAnalysis->analysis_source);
+        $this->assertSame('openai_insufficient_quota', $check->contentAnalysis->classifier_error);
+    }
+
+    private function fakeClassification(string $niche, float $confidence = 0.95): mixed
+    {
+        return Http::response([
+            'choices' => [['message' => ['content' => json_encode([
+                'niche' => $niche,
+                'niche_confidence' => $confidence,
+                'niche_reason' => 'Derived from page content.',
+                'restricted_status' => 'not_found',
+                'restricted_category' => null,
+                'restricted_confidence' => 0.96,
+                'restricted_reason' => 'No restricted categories present.',
+            ])]]],
+        ], 200);
     }
 
     public function test_low_dr_domain_triggers_the_worldwide_traffic_fetch_for_the_exception(): void

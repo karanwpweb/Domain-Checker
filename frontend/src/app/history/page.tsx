@@ -80,6 +80,7 @@ function History() {
             <thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
               <tr>
                 <th className="py-2 pr-4">Domain</th>
+                <th className="py-2 pr-4">Niche</th>
                 <th className="py-2 pr-4">Verdict</th>
                 <th className="py-2 pr-4 text-right">DR</th>
                 <th className="py-2 pr-4 text-right">US traffic</th>
@@ -95,6 +96,15 @@ function History() {
                 >
                   <td className="py-2 pr-4 font-mono">
                     {check.domain ?? check.raw_input}
+                  </td>
+                  <td className="py-2 pr-4">
+                    {check.content_analysis?.niche ? (
+                      <span className="inline-flex items-center rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
+                        {check.content_analysis.niche}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
                   </td>
                   <td className="py-2 pr-4">
                     {check.qualification ? (

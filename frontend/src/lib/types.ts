@@ -8,6 +8,13 @@ export interface ContentAnalysis {
   confidence: number | null;
   reason: string;
   evidence_refs: string[] | null;
+  /** The site's actual subject matter, e.g. "Technology". Needs the AI classifier. */
+  niche: string | null;
+  niche_confidence: number | null;
+  niche_reason: string | null;
+  /** "rules" | "rules+ai" — whether the AI layer actually ran. */
+  analysis_source: string | null;
+  classifier_error: string | null;
 }
 
 export interface Metrics {

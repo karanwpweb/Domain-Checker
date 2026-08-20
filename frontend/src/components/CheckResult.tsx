@@ -3,6 +3,7 @@
 import { describeReason, explain } from "@/lib/explain";
 import type { DomainCheck } from "@/lib/types";
 import { VerdictBadge } from "./VerdictBadge";
+import { NicheBadge } from "./NicheBadge";
 
 const num = (v: number | null | undefined) =>
   v === null || v === undefined ? "—" : v.toLocaleString("en-US");
@@ -25,6 +26,15 @@ export function CheckResult({ check }: { check: DomainCheck }) {
           </span>
         )}
       </header>
+
+      {content && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
+            Niche
+          </span>
+          <NicheBadge content={content} />
+        </div>
+      )}
 
       {check.qualification && (
         <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/50">
@@ -59,7 +69,8 @@ export function CheckResult({ check }: { check: DomainCheck }) {
           {content ? (
             <dl className="space-y-1 text-sm">
               <Row label="Status" value={content.status.replace("_", " ")} />
-              <Row label="Category" value={content.category ?? "—"} />
+              <Row label="Niche" value={content.niche ?? "—"} />
+              <Row label="Restricted category" value={content.category ?? "—"} />
               <Row
                 label="Confidence"
                 value={
@@ -68,7 +79,14 @@ export function CheckResult({ check }: { check: DomainCheck }) {
                     : `${(content.confidence * 100).toFixed(0)}%`
                 }
               />
+              <Row label="Analyzed by" value={content.analysis_source ?? "—"} />
               <Row label="Reason" value={content.reason} />
+              {content.niche_reason && (
+                <div className="pt-1">
+                  <dt className="text-slate-500 dark:text-slate-400">Niche rationale</dt>
+                  <dd className="mt-0.5 text-xs">{content.niche_reason}</dd>
+                </div>
+              )}
               {content.evidence_refs && content.evidence_refs.length > 0 && (
                 <div className="pt-2">
                   <dt className="text-slate-500 dark:text-slate-400">Evidence</dt>

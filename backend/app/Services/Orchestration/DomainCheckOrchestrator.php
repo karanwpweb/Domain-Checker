@@ -5,7 +5,7 @@ namespace App\Services\Orchestration;
 use App\Models\Domain;
 use App\Models\DomainCheck;
 use App\Services\ContentAnalysis\CategoryRulesRepository;
-use App\Services\ContentAnalysis\RestrictedContentAnalyzer;
+use App\Services\ContentAnalysis\ContentAnalysisPipeline;
 use App\Services\Crawler\DomainCrawler;
 use App\Services\Normalization\DomainNormalizer;
 use App\Services\Providers\DomainRatingProvider;
@@ -38,7 +38,7 @@ final class DomainCheckOrchestrator
     public function __construct(
         private readonly DomainNormalizer $normalizer,
         private readonly DomainCrawler $crawler,
-        private readonly RestrictedContentAnalyzer $contentAnalyzer,
+        private readonly ContentAnalysisPipeline $contentAnalyzer,
         private readonly CategoryRulesRepository $categoryRules,
         private readonly DomainRatingProvider $ratingProvider,
         private readonly TrafficProvider $trafficProvider,
@@ -73,7 +73,11 @@ final class DomainCheckOrchestrator
 
         $crawl = $this->crawler->crawl($domain->normalized_domain);
 
-        $contentResult = $this->contentAnalyzer->analyze($crawl, $this->categoryRules->enabledCategories());
+        $contentResult = $this->contentAnalyzer->analyze(
+            $domain->normalized_domain,
+            $crawl,
+            $this->categoryRules->enabledCategories(),
+        );
 
         $check->contentAnalysis()->create([
             'category' => $contentResult->category,
@@ -81,6 +85,11 @@ final class DomainCheckOrchestrator
             'confidence' => $contentResult->confidence,
             'reason' => $contentResult->reason,
             'evidence_refs' => $contentResult->evidenceRefs,
+            'niche' => $contentResult->niche,
+            'niche_confidence' => $contentResult->nicheConfidence,
+            'niche_reason' => $contentResult->nicheReason,
+            'analysis_source' => $contentResult->analysisSource,
+            'classifier_error' => $contentResult->classifierError,
         ]);
 
         $thresholds = $this->settings->qualificationThresholds();

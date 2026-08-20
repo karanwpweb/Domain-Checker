@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Services\ContentAnalysis\ContentClassifier;
+use App\Services\ContentAnalysis\OpenAiContentClassifier;
 use App\Services\Crawler\DomainCrawler;
 use App\Services\Providers\AhrefsDomainRatingProvider;
 use App\Services\Providers\DomainRatingProvider;
@@ -18,6 +20,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(DomainRatingProvider::class, AhrefsDomainRatingProvider::class);
         $this->app->bind(TrafficProvider::class, SemrushTrafficProvider::class);
+        $this->app->bind(ContentClassifier::class, OpenAiContentClassifier::class);
 
         $this->app->bind(DomainCrawler::class, fn () => new DomainCrawler(
             maxPages: config('crawler.max_pages'),

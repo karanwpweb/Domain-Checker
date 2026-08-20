@@ -1,24 +1,32 @@
 # Domain Checker
 
 Internal tool for qualifying backlink domains. Enter a domain, and it crawls the site for
-restricted content, pulls Ahrefs Domain Rating and Semrush organic traffic, applies
-configurable rules, and returns **PASS / REVIEW / FAIL** with a full audit trail.
+restricted content, classifies the site's **niche**, pulls Ahrefs Domain Rating and Semrush
+organic traffic, applies configurable rules, and returns **PASS / REVIEW / FAIL** with a
+full audit trail.
 
 Domain-level evaluation only, never per-page.
 
 ## How a check works
 
 ```
-normalize URL -> crawl site -> classify restricted content
+normalize URL -> crawl site -> keyword rules
                                     |
-                    FOUND ----------+---------- NOT FOUND / UNCLEAR
+                    FOUND ----------+---------- NOT FOUND
                       |                              |
-                   FAIL                       fetch Ahrefs DR
-              (no API spend)                  fetch US traffic
+                   FAIL                     AI classifier (one call)
+              (no API spend)                -> niche + second opinion
+                                                     |
+                                              fetch Ahrefs DR
+                                              fetch US traffic
                                               fetch worldwide traffic *only if DR is low*
                                                      |
                                               rules engine -> PASS / REVIEW / FAIL
 ```
+
+**Niche** (e.g. "Technology", "Home Cooking") is reported for information — no
+pass/fail rule depends on it. It requires the AI classifier; without one the tool still
+runs on the keyword layer and says why the niche is unavailable.
 
 Two deliberate cost optimizations, both enforced in code and covered by tests:
 
@@ -76,7 +84,13 @@ Add your provider credentials to `backend/.env`:
 ```
 AHREFS_API_KEY=      # a free "public endpoints" API v3 key is sufficient
 SEMRUSH_API_KEY=
+OPENAI_API_KEY=      # optional; needed for niche classification
+OPENAI_MODEL=gpt-4.1-mini
 ```
+
+The OpenAI account needs billing credit — a key with no quota returns HTTP 429
+`insufficient_quota`, and the tool will report the niche as unavailable while still
+producing verdicts.
 
 > **Windows note:** the official php.net Windows build ships without a CA certificate
 > bundle, which makes every outbound HTTPS request fail with cURL error 60. Download

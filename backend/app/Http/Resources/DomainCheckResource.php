@@ -25,6 +25,11 @@ class DomainCheckResource extends JsonResource
                 'confidence' => $this->contentAnalysis->confidence,
                 'reason' => $this->contentAnalysis->reason,
                 'evidence_refs' => $this->contentAnalysis->evidence_refs,
+                'niche' => $this->contentAnalysis->niche,
+                'niche_confidence' => $this->contentAnalysis->niche_confidence,
+                'niche_reason' => $this->contentAnalysis->niche_reason,
+                'analysis_source' => $this->contentAnalysis->analysis_source,
+                'classifier_error' => $this->contentAnalysis->classifier_error,
             ] : null),
             'metrics' => $this->whenLoaded('metrics', fn () => $this->metrics ? [
                 'dr' => $this->metrics->dr,

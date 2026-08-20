@@ -6,19 +6,20 @@ classifies restricted content, pulls Ahrefs DR + Semrush traffic, and returns
 
 This plan supersedes the earlier Python/FastAPI draft. Source of truth is
 `task(20260819-055811).md` — this document restates it as a build plan, in build order,
-and fixes three issues found during review and live provider testing (see §0).
+and records four deviations from it, found during review and live provider testing (see §0).
 
-**Status (2026-08-19):** Backend is functionally end-to-end for single-domain checks,
-verified against the real Ahrefs/Semrush APIs and a real crawl (not just mocked tests).
+**Status (2026-08-20):** Backend is functionally end-to-end for single-domain checks,
+verified against the real Ahrefs/Semrush APIs and real crawls (not just mocked tests).
 PHP 8.4, Composer, and PostgreSQL 17 installed natively; `backend/` (Laravel 12 + Sanctum
-+ Spatie Permission) and `frontend/` (Next.js/TS/Tailwind, not yet built out) scaffolded.
++ Spatie Permission) and `frontend/` (Next.js 16 / TS / Tailwind) both built.
 Running against sqlite (full Postgres switch is pending the superuser password reset —
-§3a). Built, with 79 passing tests: full migration set (§5) + Eloquent models, role/
-category/settings seeders, `DomainNormalizer`, `QualificationEngine` (fix #1/#3 regression
+§3a). Built, with **97 passing tests**: full migration set (§5) + Eloquent models, role/
+category/settings seeders, `DomainNormalizer`, `QualificationEngine` (fix #1/#4 regression
 guards included), `AhrefsDomainRatingProvider` + `SemrushTrafficProvider` (confirmed
 against live APIs), `DomainCrawler` (homepage + policy pages + sitemap, blocked/timeout/
-error detection), `RestrictedContentAnalyzer` (keyword + context-layer cascade, AI stage
-not yet wired — no vendor chosen, §11), `DomainCheckOrchestrator` (enqueue/process split
+error detection), the full content cascade — `RestrictedContentAnalyzer` (keyword +
+context layers) and `OpenAiContentClassifier` (AI layer + niche) merged by
+`ContentAnalysisPipeline` — `DomainCheckOrchestrator` (enqueue/process split
 so a slow crawl never blocks an HTTP request), a database-queue job, and the API: auth
 (Sanctum tokens), `POST/GET /domain-checks`, review queue + approve/reject, role-gated
 (Admin/SEO Team Member can submit+review, Viewer is read-only). Also fixed: this PHP
@@ -41,10 +42,20 @@ sequentially, making one check take **28 seconds**. Now pooled concurrently via
 `Http::pool` — same evidence, **5 seconds**. Mattered enough to fix before bulk runs
 multiply it.
 
+**Niche is shown in the UI** (fix #3): as a badge on the result screen and a column in
+history. When the classifier can't run, the UI states *why* in plain language rather than
+rendering a blank — e.g. "OpenAI account has no billing credit". Verified in-browser.
+
+⚠️ **The OpenAI key currently has no billing quota**, so niche is unavailable in practice
+right now. Confirmed live: the key authenticates and lists models fine, but every
+completion returns HTTP 429 `insufficient_quota` on all models tried. Adding credit at
+<https://platform.openai.com/account/billing> is the only step needed — no code change.
+Until then the tool runs on the keyword layer alone and still produces real verdicts (§3a).
+
 Not yet started: bulk upload (CSV/XLSX/paste) + queue-monitor UI, Settings CRUD endpoints
-and screen, AI classifier (blocked on vendor choice, §11), and export to CSV/XLSX.
-Semrush's per-domain cost for low-DR exceptions (§3) is the main operational risk to watch
-once real volume starts.
+and screen, and export to CSV/XLSX. Semrush's per-domain cost for low-DR exceptions (§3)
+plus per-domain OpenAI cost (§3a) are the operational risks to watch once real volume
+starts.
 
 ### Running it locally
 
@@ -81,7 +92,15 @@ one dependency pulling us back toward wanting Docker (see §4).
 2. **Diagram gaps.** The spec's high-level diagram doesn't show the cache short-circuit
    (§3/§16: a cache hit should skip crawler *and* metrics) or the auth/roles layer (§22).
    Both are added to §4 below.
-3. **Worldwide-traffic fetch made conditional (added 2026-08-19, post live-testing).**
+3. **Niche / website category added (2026-08-20).** A genuine gap, not an oversight in
+   reading the spec: `task(20260819-055811).md` only ever models **restricted** categories
+   (casino, gambling, …) — it never asks what the site is actually *about*. The team needs
+   the site's own subject matter ("Technology", "Home Cooking") visible when qualifying a
+   domain, so **niche is now a first-class output**, stored per check and shown in the UI.
+   It is deliberately *not* a qualification gate — no PASS/FAIL rule reads it — so the
+   §2 rule engine is untouched. See §3a for how it's produced and §5 for storage.
+
+4. **Worldwide-traffic fetch made conditional (added 2026-08-19, post live-testing).**
    Not a spec issue — a real-account cost discovery. Semrush has no worldwide-traffic
    endpoint; approximating it by summing every country's `domain_ranks` row costs
    ~1,000+ API units per domain (confirmed live) versus ~10 units for US traffic alone.
@@ -215,7 +234,7 @@ GET https://api.semrush.com/?type=domain_ranks&key={key}&domain={domain}
 `ERROR 50 :: NOTHING FOUND` means "no organic traffic in this market" and is treated as
 `traffic = 0` (a real, cheap answer), not a fetch failure — any other `ERROR ...` body is
 a genuine failure -> REVIEW. Implemented as `SemrushTrafficProvider`, with
-`QualificationEngine` updated (§0 fix #3) so a deliberately-skipped worldwide fetch is
+`QualificationEngine` updated (§0 fix #4) so a deliberately-skipped worldwide fetch is
 never confused with missing data.
 
 ⚠️ This still means a domain check where DR *is* low costs ~1,000+ Semrush units. At the
@@ -239,6 +258,48 @@ Outcomes: **FOUND** (FAIL, hard override) / **NOT FOUND** (continue to metrics) 
 
 Cache classification results independently from DR/traffic — content policy changes far
 less often than traffic, so give it its own TTL (spec §16 "independent cache timestamps").
+
+### Niche classification + the AI layer — as implemented
+
+**Provider: OpenAI** (resolves §11 open question #2), model `gpt-4.1-mini`, both
+configurable via `OPENAI_API_KEY` / `OPENAI_MODEL`. Behind the `ContentClassifier`
+interface, so swapping provider touches one class.
+
+Niche and the AI restricted-content opinion come from **one** request — the evidence is
+identical and a second call would double cost for nothing. The request uses Chat
+Completions with a strict `json_schema` response format, so the model cannot return prose
+or drift from the shape; no response-parsing heuristics are needed.
+
+`ContentAnalysisPipeline` sequences the layers, and the ordering is a cost decision
+consistent with the rest of the tool:
+
+| Rules layer says | AI call? | Result |
+|---|---|---|
+| crawl failed / no evidence | no | UNCLEAR → REVIEW (nothing to classify) |
+| FOUND (keyword hit) | **no** | FAIL. Domain is already rejected; the matched restricted category is the useful label anyway |
+| NOT_FOUND | yes | one call returns the niche **and** a second opinion on restricted content |
+
+AI verdict handling:
+
+- `found` **and** confidence ≥ threshold (default 0.7, spec §11) → FOUND → FAIL
+- `found` but **below** threshold → downgraded to **UNCLEAR** → REVIEW. A hesitant model
+  must send the domain to a human, never permanently reject it.
+- `unclear` → UNCLEAR → REVIEW
+- `not_found` → NOT_FOUND, continue to metrics
+
+**Degradation is explicit.** If the call fails for any reason — no key, no billing quota,
+timeout, unparsable body — the keyword verdict stands, `niche` stays null, and the reason
+is recorded in `classifier_error` and surfaced in the UI. The alternative (forcing REVIEW
+on every AI outage) would send *every* domain to manual review the moment quota lapses,
+making the tool unusable exactly when it's least convenient. Spec §20 allows this
+explicitly: "use rule-based results if confidence is sufficient". The trade-off is that a
+rules-only pass is weaker evidence than rules+AI, which is why `analysis_source`
+(`rules` vs `rules+ai`) is stored on every check and shown in the result view — a reviewer
+can always see whether the AI layer actually ran.
+
+**Cost.** One classification call per clean domain, capped at 12 evidence pages × 1,500
+chars to bound tokens. Restricted-content hard-fails cost nothing. Worth watching at bulk
+volume alongside the Semrush figure above.
 
 ---
 
@@ -421,7 +482,11 @@ domain_checks            id, domain_id, user_id, status, submitted_at
 crawl_runs               id, domain_check_id, status, pages_crawled, started_at, finished_at
 crawl_evidence           id, crawl_run_id, url, page_type, excerpt, fetched_at
 domain_content_analysis  id, domain_check_id, category, status(found|not_found|unclear),
-                         confidence, reason, evidence_refs (JSON)
+                         confidence, reason, evidence_refs (JSON),
+                         niche, niche_confidence, niche_reason,      -- fix #3
+                         analysis_source(rules|rules+ai), classifier_error
+                         -- `category` names a RESTRICTED category when one is detected;
+                         -- `niche` is the site's own subject matter. Different things.
 domain_metrics           id, domain_check_id, dr, dr_source, dr_fetched_at,
                          worldwide_traffic, us_traffic, us_share,
                          provider_status (JSON), errors (JSON)
@@ -448,16 +513,18 @@ metrics without re-spending API credits.
 1. **Login** — role-based access (Admin / SEO Team Member / Viewer).
 2. **Single Domain Checker** — enter URL, see live status (queued → crawling →
    classifying → fetching metrics → done), then the result screen.
-3. **Result screen** (spec §12) — header (domain, verdict, timestamp), restricted-content
-   section per category (status/confidence/evidence/example URLs), metrics section (DR,
-   required DR, worldwide/US traffic, US%, exception thresholds), plain-language decision
-   explanation (✓/✕ per rule, spec's worked examples).
+3. **Result screen** (spec §12) — header (domain, verdict, timestamp), **niche badge with
+   confidence** (fix #3; when unavailable it says why, e.g. missing OpenAI billing, rather
+   than showing a blank), restricted-content section per category (status/confidence/
+   evidence/example URLs/`analysis_source`), metrics section (DR, required DR, worldwide/US
+   traffic, US%, exception thresholds), plain-language decision explanation (✓/✕ per rule,
+   spec's worked examples).
 4. **Bulk Checker** — CSV/XLSX/paste upload, background queue, progress screen
    (Queued/Processing/Completed/Review Required/Failed), export CSV/XLSX.
 5. **Review Queue** — REVIEW items awaiting a human decision; approve/reject + notes;
    stores `automated_status` and `human_decision` separately — human review never
    overwrites the automated result (spec §13).
-6. **History** — past checks, filter by verdict/domain/date.
+6. **History** — past checks with a **Niche column**, filter by verdict/domain/date.
 7. **Settings** — DR threshold, US traffic min, exception thresholds + toggle + result,
    restricted-category CRUD (keywords/phrases/aliases/exclusions), API keys (encrypted at
    rest, never sent to frontend JS), timeouts, retry counts, rate limits, cache duration,
@@ -540,17 +607,23 @@ Resolved: backend is Laravel, native install, no Docker, no Redis (§0/§3a/§4)
 
 Resolved: Ahrefs (free public-endpoint key) and Semrush (classic Analytics API) are both
 live and working. Worldwide traffic is expensive (~1,000+ units/domain) and only fetched
-when DR is below the minimum, per the user's priority on US traffic (§0 fix #3, §3).
+when DR is below the minimum, per the user's priority on US traffic (§0 fix #4, §3).
 
 1. **Semrush unit budget** — the account has 50,000 units and a low-DR domain check costs
    ~1,000+ units, so only ~40–50 such domains can be checked before the balance runs out.
    Worth deciding before real bulk runs: top up units, add the Traffic Analytics add-on
    (would make worldwide traffic cheap and accurate — currently `API DISABLED` on this
    account), or accept the current cap and monitor balance via `api_logs.cost`.
-2. **AI provider** for the classification layer — which model/vendor, and is there an
-   existing account or budget?
-3. **Volume** — expected bulk batch sizes (tens/hundreds/thousands), combined with #1
-   above, determines whether the Semrush balance survives a real batch run.
+2. **OpenAI billing — blocking niche detection.** Provider is settled (OpenAI,
+   `gpt-4.1-mini`) and the integration is built and tested, but the supplied key has **no
+   quota**: it authenticates and lists models, yet every completion returns HTTP 429
+   `insufficient_quota` (verified on `gpt-4.1-mini`, `gpt-4o-mini`, `gpt-4.1-nano`, so it's
+   account-level, not model-level). Add credit at
+   <https://platform.openai.com/account/billing> and niche starts populating with no code
+   change. Also decide a monthly spend cap before bulk runs.
+3. **Volume** — expected bulk batch sizes (tens/hundreds/thousands), combined with #1 and
+   #2 above, determines whether the Semrush balance and OpenAI budget survive a real batch
+   run.
 4. **Exception result default** — spec says REVIEW by default with an admin option to set
    PASS later; confirm nobody wants PASS as the initial production default.
 5. **Subdomains** — roll `blog.example.com` up to `example.com`, or evaluate independently?
