@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="As-built architecture of the backlink Domain Checker tool.">
+<title>Domain Checker Architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+
+<style>
+  :root {
+    --ground: #f4f6f8;
+    --surface: #ffffff;
+    --surface-2: #eef1f5;
+    --ink: #16202b;
+    --ink-soft: #55636f;
+    --ink-faint: #7d8996;
+    --rule: #d3dae1;
+    --rule-strong: #b3bec8;
+
+    --accent: #1d5b7e;
+    --accent-soft: #e3eef4;
+
+    --pass: #1b6b45;
+    --pass-bg: #e2f0e8;
+    --review: #8a5300;
+    --review-bg: #f8ecd8;
+    --fail: #a32a20;
+    --fail-bg: #f8e5e2;
+    --pending: #7a6320;
+    --pending-bg: #f5efdc;
+
+    --shadow: 0 1px 2px rgba(22, 32, 43, .06);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #10171e;
+      --surface: #172029;
+      --surface-2: #1d2833;
+      --ink: #e6ecf1;
+      --ink-soft: #a3b0bc;
+      --ink-faint: #7b8894;
+      --rule: #2b3742;
+      --rule-strong: #3d4b58;
+
+      --accent: #6fb3d6;
+      --accent-soft: #16303e;
+
+      --pass: #6cc39a;
+      --pass-bg: #142b21;
+      --review: #e0ac5c;
+      --review-bg: #302410;
+      --fail: #e8867c;
+      --fail-bg: #331a17;
+      --pending: #cdb779;
+      --pending-bg: #2a2413;
+
+      --shadow: none;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #10171e;
+    --surface: #172029;
+    --surface-2: #1d2833;
+    --ink: #e6ecf1;
+    --ink-soft: #a3b0bc;
+    --ink-faint: #7b8894;
+    --rule: #2b3742;
+    --rule-strong: #3d4b58;
+
+    --accent: #6fb3d6;
+    --accent-soft: #16303e;
+
+    --pass: #6cc39a;
+    --pass-bg: #142b21;
+    --review: #e0ac5c;
+    --review-bg: #302410;
+    --fail: #e8867c;
+    --fail-bg: #331a17;
+    --pending: #cdb779;
+    --pending-bg: #2a2413;
+
+    --shadow: none;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 40px 24px 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  h1, h2, h3 {
+    font-family: Archivo, ui-sans-serif, system-ui, sans-serif;
+    margin: 0;
+    text-wrap: balance;
+    letter-spacing: -.01em;
+  }
+
+  h1 { font-size: clamp(30px, 4.4vw, 46px); font-weight: 700; line-height: 1.06; }
+  h2 { font-size: 17px; font-weight: 600; }
+  h3 { font-size: 14px; font-weight: 600; }
+
+  p { margin: 0; }
+
+  .mono {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .88em;
+  }
+
+  /* ---------- masthead ---------- */
+
+  .masthead {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 32px;
+    align-items: end;
+    padding-bottom: 22px;
+    border-bottom: 2px solid var(--ink);
+  }
+
+  .eyebrow {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11px;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 10px;
+  }
+
+  .standfirst { color: var(--ink-soft); max-width: 62ch; margin-top: 12px; }
+
+  .scoreboard {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+  }
+  .scoreboard div {
+    background: var(--surface);
+    padding: 12px 14px;
+  }
+  .scoreboard .n {
+    font-family: Archivo, sans-serif;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .scoreboard .l {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin-top: 6px;
+  }
+
+  /* ---------- cards ---------- */
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 20px;
+    box-shadow: var(--shadow);
+  }
+
+  .card > header {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .card > header .num {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: .06em;
+  }
+  .card > header .note {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--ink-faint);
+    font-family: "IBM Plex Mono", monospace;
+  }
+
+  .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; }
+  .grid-side { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 28px; }
+
+  /* ---------- tables ---------- */
+
+  .tbl-scroll { overflow-x: auto; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.was { color: var(--ink-faint); text-decoration: line-through; text-decoration-thickness: 1px; }
+  td.now { font-weight: 500; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* ---------- chips ---------- */
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 2px;
+    white-space: nowrap;
+  }
+  .chip.pass   { background: var(--pass-bg);   color: var(--pass); }
+  .chip.review { background: var(--review-bg); color: var(--review); }
+  .chip.fail   { background: var(--fail-bg);   color: var(--fail); }
+  .chip.err    { background: var(--surface-2); color: var(--ink-soft); }
+  .chip.built  { background: var(--accent-soft); color: var(--accent); }
+  .chip.pend   { background: var(--pending-bg); color: var(--pending); }
+
+  /* ---------- figures ---------- */
+
+  figure { margin: 0; }
+  .fig-scroll { overflow-x: auto; }
+  svg { display: block; max-width: 100%; height: auto; }
+  figcaption {
+    margin-top: 12px;
+    font-size: 12px;
+    color: var(--ink-soft);
+    max-width: 78ch;
+  }
+
+  /* ---------- task list ---------- */
+
+  .phase { margin-bottom: 18px; }
+  .phase:last-child { margin-bottom: 0; }
+  .phase h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .phase h3 .pct {
+    margin-left: auto;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    color: var(--ink-faint);
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+  }
+  .task { display: flex; gap: 9px; padding: 3px 0; font-size: 13px; align-items: baseline; }
+  .task .box {
+    flex: none;
+    width: 13px; height: 13px;
+    border: 1.5px solid var(--rule-strong);
+    border-radius: 2px;
+    position: relative;
+    top: 3px;
+  }
+  .task.done .box { background: var(--accent); border-color: var(--accent); }
+  .task.done .box::after {
+    content: "";
+    position: absolute;
+    left: 3px; top: .5px;
+    width: 4px; height: 7px;
+    border: solid var(--surface);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(42deg);
+  }
+  .task.part .box {
+    background: linear-gradient(135deg, var(--accent) 0 50%, transparent 50% 100%);
+    border-color: var(--accent);
+  }
+  .task.done span { color: var(--ink-soft); }
+  .task .tag {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    color: var(--pending);
+    margin-left: 2px;
+  }
+
+  /* ---------- callout ---------- */
+
+  .callout {
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--review);
+    background: var(--surface);
+    padding: 14px 16px;
+    border-radius: 3px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .callout.blocker { border-left-color: var(--fail); }
+  .callout h3 { font-size: 13px; }
+  .callout p { font-size: 13px; color: var(--ink-soft); max-width: 88ch; }
+
+  .stack-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+  .stack-list li { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+  .stack-list .k {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    flex: none;
+    width: 74px;
+    padding-top: 1px;
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding-top: 14px;
+    margin-top: 4px;
+    border-top: 1px solid var(--rule);
+    font-size: 12px;
+    color: var(--ink-soft);
+    align-items: center;
+  }
+
+  footer.foot {
+    border-top: 2px solid var(--ink);
+    padding-top: 16px;
+    font-size: 12px;
+    color: var(--ink-faint);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+  }
+
+  @media (max-width: 900px) {
+    .masthead, .grid-2, .grid-side { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+    .masthead { align-items: start; }
+  }
+</style>
+<style>
+  /* Print / PDF export: keep cards and figures off page seams. */
+  @media print {
+    body { background: #fff; }
+    .wrap { max-width: none; padding: 10mm; gap: 9mm; }
+    .card, .callout, .phase, figure { break-inside: avoid; page-break-inside: avoid; }
+  }
+  @page { size: A3 portrait; margin: 10mm; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <div>
+      <div class="eyebrow">As-built · 20 Aug 2026</div>
+      <h1>Domain Checker Architecture</h1>
+      <p class="standfirst">
+        What the backlink qualification tool actually is, after two build sessions against
+        the live Ahrefs, Semrush and OpenAI accounts. The original plan guessed at a
+        Node/Redis/RabbitMQ stack on Docker; the shipped system is Laravel on a database
+        queue with no containers. Corrections are marked throughout.
+      </p>
+    </div>
+    <div class="scoreboard">
+      <div><div class="n">97</div><div class="l">tests passing</div></div>
+      <div><div class="n">4</div><div class="l">live integrations</div></div>
+      <div><div class="n">5s</div><div class="l">per domain check</div></div>
+    </div>
+  </header>
+
+  <!-- 1. STACK CORRECTIONS -->
+  <section class="card">
+    <header>
+      <span class="num">01</span>
+      <h2>Stack corrections</h2>
+      <span class="note">plan → as-built</span>
+    </header>
+
+    <div class="grid-side">
+      <div class="tbl-scroll">
+        <table>
+          <thead>
+            <tr><th>Layer</th><th>Originally planned</th><th>Actually built</th><th>Why</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Backend</td>
+              <td class="was">Node.js (Express) / Python (FastAPI)</td>
+              <td class="now">Laravel 12 · PHP 8.4</td>
+              <td>Chosen for the team's existing Laravel work</td>
+            </tr>
+            <tr>
+              <td>Queue</td>
+              <td class="was">RabbitMQ</td>
+              <td class="now">Laravel queue, <span class="mono">database</span> driver</td>
+              <td>No broker to run; jobs live in the same database</td>
+            </tr>
+            <tr>
+              <td>Cache</td>
+              <td class="was">Redis / ElastiCache</td>
+              <td class="now">None yet</td>
+              <td>Redis has no native Windows build, and no-Docker was a hard constraint</td>
+            </tr>
+            <tr>
+              <td>Database</td>
+              <td class="was">PostgreSQL (AWS RDS)</td>
+              <td class="now">SQLite now · PostgreSQL 17 installed</td>
+              <td>Switch is one <span class="mono">.env</span> line, pending a superuser password reset</td>
+            </tr>
+            <tr>
+              <td>Infra</td>
+              <td class="was">Docker · EC2 · RDS · S3 · CloudWatch</td>
+              <td class="now">Native Windows processes</td>
+              <td>No containers, by decision</td>
+            </tr>
+            <tr>
+              <td>Gateway</td>
+              <td class="was">Nginx / load balancer</td>
+              <td class="now"><span class="mono">artisan serve</span> (dev)</td>
+              <td>Single-machine internal tool</td>
+            </tr>
+            <tr>
+              <td>Frontend</td>
+              <td class="was">React / Next.js</td>
+              <td class="now">Next.js 16 · TypeScript · Tailwind</td>
+              <td>As planned</td>
+            </tr>
+            <tr>
+              <td>Classifier</td>
+              <td class="was">OpenAI / 3rd-party (unspecified)</td>
+              <td class="now">OpenAI <span class="mono">gpt-4.1-mini</span></td>
+              <td>Behind a swappable interface</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <h3 style="margin-bottom:12px">Running it</h3>
+        <ul class="stack-list">
+          <li><span class="k">api</span><span class="mono">php artisan serve</span></li>
+          <li><span class="k">worker</span><span class="mono">php artisan queue:work</span></li>
+          <li><span class="k">ui</span><span class="mono">npm run dev</span></li>
+        </ul>
+        <p style="margin-top:14px;font-size:13px;color:var(--ink-soft)">
+          Three plain processes, nothing to containerise. The worker is not optional —
+          without it, submitted checks stay queued and the UI says so rather than hanging.
+        </p>
+
+        <div class="callout" style="margin-top:16px">
+          <h3>Two things the plan never mentioned</h3>
+          <p>
+            The php.net Windows build ships with no CA bundle, so every outbound HTTPS call
+            failed until <span class="mono">curl.cainfo</span> was pointed at a real one.
+            And niche classification — the site's own subject matter — was absent from the
+            spec entirely; it is now a first-class output.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. EVALUATION LOGIC -->
+  <section class="card">
+    <header>
+      <span class="num">02</span>
+      <h2>Evaluation logic</h2>
+      <span class="note">every exit right of the spine is a non-pass</span>
+    </header>
+
+    <figure>
+      <div class="fig-scroll">
+        <svg viewBox="0 0 880 600" role="img"
+             aria-label="Vertical evaluation flow. A domain is normalised, crawled, then checked by keyword rules; a keyword hit fails immediately without calling any paid API. Otherwise one OpenAI call returns niche plus a restricted-content second opinion, then Ahrefs domain rating and Semrush US traffic are fetched, with Semrush worldwide traffic fetched only when the rating falls below the minimum. The rules engine then returns pass.">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+            </marker>
+            <marker id="ah-skip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#a32a20"/>
+            </marker>
+          </defs>
+
+          <g font-family="IBM Plex Sans, sans-serif" font-size="12.5">
+
+            <!-- spine boxes -->
+            <g fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5">
+              <rect x="120" y="20"  width="230" height="38" rx="2"/>
+              <rect x="120" y="80"  width="230" height="38" rx="2"/>
+              <rect x="120" y="140" width="230" height="38" rx="2"/>
+              <rect x="120" y="200" width="230" height="38" rx="2"/>
+              <rect x="120" y="260" width="230" height="38" rx="2"/>
+              <rect x="120" y="320" width="230" height="38" rx="2"/>
+              <rect x="120" y="440" width="230" height="38" rx="2"/>
+            </g>
+            <!-- conditional step: dashed -->
+            <rect x="120" y="380" width="230" height="38" rx="2"
+                  fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 3"/>
+
+            <g fill="var(--ink)" text-anchor="middle">
+              <text x="235" y="44">Input domain or URL</text>
+              <text x="235" y="104">Normalise &amp; validate</text>
+              <text x="235" y="164">Crawl site</text>
+              <text x="235" y="224">Keyword + context rules</text>
+              <text x="235" y="284">OpenAI classifier</text>
+              <text x="235" y="344">Ahrefs DR + Semrush US</text>
+              <text x="235" y="404">Semrush worldwide</text>
+              <text x="235" y="464">Rules engine</text>
+            </g>
+
+            <!-- spine arrows -->
+            <g stroke="currentColor" stroke-width="1.4" color="var(--ink-soft)" marker-end="url(#ah)">
+              <line x1="235" y1="58"  x2="235" y2="78"/>
+              <line x1="235" y1="118" x2="235" y2="138"/>
+              <line x1="235" y1="178" x2="235" y2="198"/>
+              <line x1="235" y1="238" x2="235" y2="258"/>
+              <line x1="235" y1="298" x2="235" y2="318"/>
+              <line x1="235" y1="358" x2="235" y2="378"/>
+              <line x1="235" y1="418" x2="235" y2="438"/>
+              <line x1="235" y1="478" x2="235" y2="512"/>
+            </g>
+
+            <!-- PASS terminal -->
+            <rect x="145" y="514" width="180" height="40" rx="2" fill="var(--pass-bg)" stroke="var(--pass)" stroke-width="1.5"/>
+            <text x="235" y="533" text-anchor="middle" fill="var(--pass)" font-weight="600"
+                  font-family="Archivo, sans-serif" font-size="14">PASS</text>
+            <text x="235" y="547" text-anchor="middle" fill="var(--pass)" font-size="10.5">DR + US traffic clear minimums</text>
+
+            <!-- right-hand terminals -->
+            <g stroke-width="1.5">
+              <rect x="530" y="80"  width="330" height="38" rx="2" fill="var(--surface-2)" stroke="var(--rule-strong)"/>
+              <rect x="530" y="140" width="330" height="38" rx="2" fill="var(--review-bg)"  stroke="var(--review)"/>
+              <rect x="530" y="200" width="330" height="38" rx="2" fill="var(--fail-bg)"    stroke="var(--fail)"/>
+              <rect x="530" y="260" width="330" height="38" rx="2" fill="var(--fail-bg)"    stroke="var(--fail)"/>
+              <rect x="530" y="320" width="330" height="38" rx="2" fill="var(--review-bg)"  stroke="var(--review)"/>
+            </g>
+
+            <g font-size="11.5">
+              <text x="546" y="104" fill="var(--ink-soft)"><tspan font-weight="600" font-size="12">ERROR</tspan> — unparseable input</text>
+              <text x="546" y="164" fill="var(--review)"><tspan font-weight="600" font-size="12">REVIEW</tspan> — crawl blocked or timed out</text>
+              <text x="546" y="224" fill="var(--fail)"><tspan font-weight="600" font-size="12">FAIL</tspan> — restricted keyword hit</text>
+              <text x="546" y="284" fill="var(--fail)"><tspan font-weight="600" font-size="12">FAIL / REVIEW</tspan> — AI verdict, by confidence</text>
+              <text x="546" y="344" fill="var(--review)"><tspan font-weight="600" font-size="12">REVIEW</tspan> — a required metric is missing</text>
+            </g>
+
+            <!-- branch arrows -->
+            <g stroke-width="1.4" marker-end="url(#ah)">
+              <g stroke="currentColor" color="var(--ink-soft)">
+                <line x1="350" y1="99"  x2="526" y2="99"/>
+                <line x1="350" y1="159" x2="526" y2="159"/>
+                <line x1="350" y1="279" x2="526" y2="279"/>
+                <line x1="350" y1="339" x2="526" y2="339"/>
+              </g>
+            </g>
+            <!-- the money-saving short circuit, in the one literal hue -->
+            <line x1="350" y1="219" x2="526" y2="219" stroke="#a32a20" stroke-width="2" marker-end="url(#ah-skip)"/>
+
+            <g font-size="10.5" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">
+              <text x="438" y="93"  text-anchor="middle">invalid</text>
+              <text x="438" y="153" text-anchor="middle">no evidence</text>
+              <text x="438" y="273" text-anchor="middle">found / unclear</text>
+              <text x="438" y="333" text-anchor="middle">fetch failed</text>
+            </g>
+            <text x="438" y="213" text-anchor="middle" font-size="10.5" fill="#a32a20"
+                  font-family="IBM Plex Mono, monospace" font-weight="500">found — skips 3 paid calls</text>
+
+            <!-- conditional annotation -->
+            <text x="368" y="396" font-size="10.5" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">only if DR &lt; 55</text>
+            <text x="368" y="410" font-size="10.5" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">~1,000 units vs ~10</text>
+
+            <!-- niche annotation -->
+            <text x="368" y="278" font-size="10.5" fill="var(--accent)" font-family="IBM Plex Mono, monospace">returns niche +</text>
+            <text x="368" y="292" font-size="10.5" fill="var(--accent)" font-family="IBM Plex Mono, monospace">2nd opinion, 1 call</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption>
+        Two short-circuits carry the cost story. A keyword hit rejects the domain before any
+        paid call is made, and worldwide traffic — which Semrush only sells per-country, at
+        roughly a hundred times the cost of a single-country query — is fetched only when the
+        domain rating is low enough for the exception rule to possibly apply. An AI
+        <span class="mono">found</span> below 0.7 confidence is downgraded to REVIEW so a
+        hesitant model sends the domain to a human instead of rejecting it outright.
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- 3. ARCHITECTURE -->
+  <section class="card">
+    <header>
+      <span class="num">03</span>
+      <h2>Components</h2>
+      <span class="note">solid = built · dashed = planned</span>
+    </header>
+
+    <figure>
+      <div class="fig-scroll">
+        <svg viewBox="0 0 980 560" role="img"
+             aria-label="Component diagram. A Next.js browser client calls a Laravel API over Sanctum bearer tokens. The API enqueues a job into the jobs table of the same database rather than a separate broker. A worker runs the orchestrator, which calls the normaliser, crawler, content pipeline and qualification engine, and reaches out to Ahrefs, Semrush and OpenAI. Results are written back to the database. Bulk upload, settings writes, export, caching and API logging are drawn dashed as not yet built.">
+          <defs>
+            <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+            </marker>
+          </defs>
+
+          <g font-family="IBM Plex Sans, sans-serif" font-size="12">
+
+            <!-- column headers -->
+            <g font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-faint)"
+               letter-spacing="1.2">
+              <text x="20"  y="16">CLIENT</text>
+              <text x="250" y="16">LARAVEL API</text>
+              <text x="530" y="16">WORKER · SERVICES</text>
+              <text x="800" y="16">EXTERNAL</text>
+            </g>
+
+            <!-- client -->
+            <rect x="20" y="28" width="180" height="150" rx="2" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5"/>
+            <text x="110" y="50" text-anchor="middle" font-weight="600">Next.js 16 UI</text>
+            <g fill="var(--ink-soft)" font-size="11.5">
+              <text x="36" y="72">Login</text>
+              <text x="36" y="92">Domain checker</text>
+              <text x="36" y="112">History + niche</text>
+              <text x="36" y="132">Review queue</text>
+            </g>
+            <text x="36" y="158" font-size="10.5" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">localhost:3000</text>
+
+            <!-- api -->
+            <rect x="250" y="28" width="200" height="150" rx="2" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5"/>
+            <text x="350" y="50" text-anchor="middle" font-weight="600">Controllers</text>
+            <g fill="var(--ink-soft)" font-size="11.5">
+              <text x="266" y="72">Sanctum tokens</text>
+              <text x="266" y="92">Role gate: Admin /</text>
+              <text x="266" y="107">SEO member / Viewer</text>
+              <text x="266" y="127">Review actions</text>
+            </g>
+            <text x="266" y="158" font-size="10.5" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">localhost:8000</text>
+
+            <!-- queue -->
+            <rect x="250" y="210" width="200" height="66" rx="2" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+            <text x="350" y="232" text-anchor="middle" font-weight="600">Queue</text>
+            <text x="350" y="250" text-anchor="middle" font-size="11" fill="var(--ink-soft)">database driver —</text>
+            <text x="350" y="265" text-anchor="middle" font-size="11" fill="var(--ink-soft)">no Redis, no broker</text>
+
+            <!-- worker / services -->
+            <rect x="530" y="28" width="220" height="248" rx="2" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5"/>
+            <text x="640" y="50" text-anchor="middle" font-weight="600">Orchestrator</text>
+            <g fill="var(--ink-soft)" font-size="11.5">
+              <text x="546" y="76">DomainNormalizer</text>
+              <text x="546" y="98">DomainCrawler</text>
+              <text x="546" y="113" font-size="10.5" fill="var(--ink-faint)">pooled, ~5s</text>
+              <text x="546" y="137">ContentAnalysisPipeline</text>
+              <text x="546" y="152" font-size="10.5" fill="var(--ink-faint)">rules → AI cascade</text>
+              <text x="546" y="176">QualificationEngine</text>
+              <text x="546" y="191" font-size="10.5" fill="var(--ink-faint)">pure, no I/O</text>
+              <text x="546" y="215">ResultExplanation</text>
+            </g>
+            <text x="546" y="252" font-size="10.5" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">enqueue / process split</text>
+            <text x="546" y="266" font-size="10.5" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">slow crawl never blocks HTTP</text>
+
+            <!-- external -->
+            <g stroke-width="1.5">
+              <rect x="800" y="28"  width="160" height="52" rx="2" fill="var(--surface)" stroke="var(--rule-strong)"/>
+              <rect x="800" y="94"  width="160" height="52" rx="2" fill="var(--surface)" stroke="var(--rule-strong)"/>
+              <rect x="800" y="160" width="160" height="52" rx="2" fill="var(--surface)" stroke="var(--rule-strong)"/>
+            </g>
+            <g font-weight="600"><text x="816" y="48">Ahrefs</text><text x="816" y="114">Semrush</text><text x="816" y="180">OpenAI</text></g>
+            <g fill="var(--ink-faint)" font-size="10.5" font-family="IBM Plex Mono, monospace">
+              <text x="816" y="66">DR · free tier</text>
+              <text x="816" y="132">traffic · 50k units</text>
+            </g>
+            <text x="816" y="198" font-size="10.5" fill="var(--fail)" font-family="IBM Plex Mono, monospace">no billing quota</text>
+
+            <!-- data layer -->
+            <rect x="530" y="310" width="430" height="72" rx="2" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5"/>
+            <text x="546" y="332" font-weight="600">Database</text>
+            <text x="546" y="352" font-size="11.5" fill="var(--ink-soft)">SQLite today · PostgreSQL 17 installed, one env line away</text>
+            <text x="546" y="371" font-size="11" fill="var(--ink-faint)">16 tables — checks, evidence, analysis, metrics, verdicts, reviews, roles, settings</text>
+
+            <!-- arrows -->
+            <g stroke="currentColor" stroke-width="1.4" color="var(--ink-soft)" marker-end="url(#a2)">
+              <line x1="204" y1="90" x2="246" y2="90"/>
+              <line x1="350" y1="182" x2="350" y2="206"/>
+              <line x1="454" y1="243" x2="526" y2="200"/>
+              <line x1="754" y1="54"  x2="796" y2="54"/>
+              <line x1="754" y1="120" x2="796" y2="120"/>
+              <line x1="754" y1="186" x2="796" y2="186"/>
+              <line x1="640" y1="280" x2="640" y2="306"/>
+            </g>
+            <line x1="246" y1="104" x2="204" y2="104" stroke="currentColor" stroke-width="1.4"
+                  color="var(--ink-soft)" marker-end="url(#a2)"/>
+
+            <g font-size="10" fill="var(--ink-faint)" font-family="IBM Plex Mono, monospace">
+              <text x="225" y="82"  text-anchor="middle">bearer</text>
+              <text x="225" y="122" text-anchor="middle">202</text>
+              <text x="360" y="199">enqueue</text>
+              <text x="466" y="228">worker picks up</text>
+              <text x="652" y="298">writes verdict + evidence</text>
+            </g>
+
+            <!-- pending band -->
+            <rect x="20" y="420" width="940" height="110" rx="2"
+                  fill="none" stroke="var(--pending)" stroke-width="1.5" stroke-dasharray="6 4"/>
+            <text x="36" y="443" font-family="IBM Plex Mono, monospace" font-size="10"
+                  fill="var(--pending)" letter-spacing="1.2">PLANNED — NOT BUILT</text>
+            <g fill="var(--ink-soft)" font-size="11.5">
+              <text x="36"  y="470">Bulk upload (CSV / XLSX / paste)</text>
+              <text x="36"  y="490">Settings write endpoints + screen</text>
+              <text x="36"  y="510">Export to CSV / Excel</text>
+              <text x="360" y="470">Result caching with per-metric TTL</text>
+              <text x="360" y="490">API usage + cost logging</text>
+              <text x="360" y="510">Audit log writes</text>
+              <text x="680" y="470">Scheduled re-checks</text>
+              <text x="680" y="490">Email / alert notifications</text>
+              <text x="680" y="510">Deployment + monitoring</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <figcaption>
+        The queue is the correction that matters most: jobs sit in a table in the database the
+        app already uses, so there is no broker, no cache server and nothing to containerise.
+        Tables exist for API logging and the audit trail, but nothing writes to them yet — they
+        are drawn as pending, not as built.
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- 4 + 5. CRITERIA AND STATUSES -->
+  <div class="grid-2">
+    <section class="card">
+      <header>
+        <span class="num">04</span>
+        <h2>Pass criteria</h2>
+        <span class="note">as implemented</span>
+      </header>
+      <div class="tbl-scroll">
+        <table>
+          <thead><tr><th>Rule</th><th>Default</th></tr></thead>
+          <tbody>
+            <tr><td>Minimum DR</td><td class="num mono">55</td></tr>
+            <tr><td>Minimum US traffic, monthly</td><td class="num mono">1,000</td></tr>
+            <tr><td>Low-DR traffic exception</td><td class="num mono">enabled</td></tr>
+            <tr><td>— minimum worldwide traffic</td><td class="num mono">20,000</td></tr>
+            <tr><td>— minimum US share</td><td class="num mono">10%</td></tr>
+            <tr><td>— result</td><td class="num mono">REVIEW</td></tr>
+            <tr><td>Restricted-content confidence floor</td><td class="num mono">0.70</td></tr>
+            <tr><td>Blocked categories</td><td class="mono">casino · gambling · betting · crypto · porn · adult</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="margin-top:14px;font-size:12.5px;color:var(--ink-soft)">
+        Every verdict stores the exact thresholds it was judged against, so changing a
+        default never rewrites history. Values are seeded and read from the database —
+        the screen to edit them is still to build.
+      </p>
+    </section>
+
+    <section class="card">
+      <header>
+        <span class="num">05</span>
+        <h2>Statuses</h2>
+        <span class="note">four, not three</span>
+      </header>
+      <div class="tbl-scroll">
+        <table>
+          <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><span class="chip pass">pass</span></td><td>No restricted content, and DR and US traffic both clear their minimums.</td></tr>
+            <tr><td><span class="chip review">review</span></td><td>Content policy unclear, the low-DR exception passed, or a required metric could not be retrieved.</td></tr>
+            <tr><td><span class="chip fail">fail</span></td><td>Restricted content detected, or metrics failed with no exception available.</td></tr>
+            <tr><td><span class="chip err">error</span></td><td>The input was not a usable domain. Distinct from FAIL — nothing was judged.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout" style="margin-top:16px">
+        <h3>Niche is reported, never judged</h3>
+        <p>
+          The site's own subject matter — Technology, Home Cooking — is shown on the result
+          screen and in history, but no pass or fail rule reads it. It needs the AI
+          classifier; when that cannot run, the UI says why instead of showing a blank.
+        </p>
+      </div>
+    </section>
+  </div>
+
+  <!-- 6. BUILD STATUS -->
+  <section class="card">
+    <header>
+      <span class="num">06</span>
+      <h2>Build status</h2>
+      <span class="note">against the original six phases</span>
+    </header>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:26px">
+
+      <div>
+        <div class="phase">
+          <h3>Phase 1 — Setup &amp; core <span class="pct">4/4</span></h3>
+          <div class="task done"><span class="box"></span><span>Project + repo initialised</span></div>
+          <div class="task done"><span class="box"></span><span>Schema design &amp; migrations</span></div>
+          <div class="task done"><span class="box"></span><span>Authentication &amp; roles</span></div>
+          <div class="task part"><span class="box"></span><span>Settings module <span class="tag">read only</span></span></div>
+        </div>
+
+        <div class="phase">
+          <h3>Phase 2 — Domain &amp; detection <span class="pct">4/5</span></h3>
+          <div class="task done"><span class="box"></span><span>Single domain input</span></div>
+          <div class="task"><span class="box"></span><span>Bulk upload (CSV)</span></div>
+          <div class="task done"><span class="box"></span><span>Normalisation &amp; validation</span></div>
+          <div class="task done"><span class="box"></span><span>Restricted detection, rules + AI</span></div>
+          <div class="task done"><span class="box"></span><span>Niche classification <span class="tag">added</span></span></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="phase">
+          <h3>Phase 3 — External APIs <span class="pct">2/4</span></h3>
+          <div class="task done"><span class="box"></span><span>Ahrefs DR integration</span></div>
+          <div class="task done"><span class="box"></span><span>Semrush traffic integration</span></div>
+          <div class="task part"><span class="box"></span><span>Rate limits &amp; errors <span class="tag">retries only</span></span></div>
+          <div class="task"><span class="box"></span><span>Cache API responses</span></div>
+        </div>
+
+        <div class="phase">
+          <h3>Phase 4 — Rules &amp; results <span class="pct">4/4</span></h3>
+          <div class="task done"><span class="box"></span><span>Rules engine</span></div>
+          <div class="task done"><span class="box"></span><span>US traffic share calculation</span></div>
+          <div class="task done"><span class="box"></span><span>PASS / REVIEW / FAIL generation</span></div>
+          <div class="task done"><span class="box"></span><span>Detailed reasons</span></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="phase">
+          <h3>Phase 5 — UI &amp; UX <span class="pct">3/6</span></h3>
+          <div class="task part"><span class="box"></span><span>Dashboard <span class="tag">history only</span></span></div>
+          <div class="task done"><span class="box"></span><span>Single domain check UI</span></div>
+          <div class="task"><span class="box"></span><span>Bulk check UI + progress</span></div>
+          <div class="task done"><span class="box"></span><span>Results table with filters</span></div>
+          <div class="task"><span class="box"></span><span>Export to CSV / Excel</span></div>
+          <div class="task done"><span class="box"></span><span>History / past checks</span></div>
+        </div>
+
+        <div class="phase">
+          <h3>Phase 6 — Advanced &amp; ops <span class="pct">0/6</span></h3>
+          <div class="task"><span class="box"></span><span>Re-check scheduler</span></div>
+          <div class="task"><span class="box"></span><span>Notifications</span></div>
+          <div class="task"><span class="box"></span><span>Logs &amp; monitoring</span></div>
+          <div class="task"><span class="box"></span><span>API usage tracking</span></div>
+          <div class="task"><span class="box"></span><span>Deployment</span></div>
+          <div class="task part"><span class="box"></span><span>Testing <span class="tag">97 passing</span></span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <span><span class="chip built">done</span></span>
+      <span><span class="chip pend">partial</span></span>
+      <span style="color:var(--ink-faint)">empty box — not started</span>
+    </div>
+  </section>
+
+  <!-- 7. BLOCKERS -->
+  <section class="card">
+    <header>
+      <span class="num">07</span>
+      <h2>Open blockers</h2>
+      <span class="note">each needs a decision, not more code</span>
+    </header>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
+      <div class="callout blocker">
+        <h3>OpenAI has no billing credit</h3>
+        <p>
+          The key authenticates and lists models, but every completion returns
+          <span class="mono">429 insufficient_quota</span> — verified across three models,
+          so it is account-level. Niche stays unavailable until credit is added. No code
+          change needed.
+        </p>
+      </div>
+      <div class="callout">
+        <h3>Semrush budget is thin</h3>
+        <p>
+          50,000 units, and a low-DR domain costs roughly 1,000 of them because worldwide
+          traffic has to be summed per country. That is about 40–50 such domains before the
+          balance is gone. Top up, or add the Traffic Analytics plan that returns a
+          worldwide figure in one call.
+        </p>
+      </div>
+      <div class="callout">
+        <h3>Postgres password reset</h3>
+        <p>
+          PostgreSQL 17 is installed and running, but the silent installer never surfaced a
+          superuser password. Resetting it is the last step before switching off SQLite.
+        </p>
+      </div>
+      <div class="callout">
+        <h3>Rotate the API keys</h3>
+        <p>
+          The Ahrefs, Semrush and OpenAI keys were all shared in chat, and the repository is
+          public. Nothing leaked into git — the scans are clean — but rotating them is
+          ordinary hygiene.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>Backlink Quality Checker — as-built architecture</span>
+    <span class="mono">github.com/karanwpweb/Domain-Checker</span>
+    <span>Supersedes the planning poster's sections 6 and 7</span>
+  </footer>
+
+</div>
+</body>
+</html>
