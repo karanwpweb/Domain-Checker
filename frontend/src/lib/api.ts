@@ -120,8 +120,8 @@ export const api = {
     api_credentials?: {
       ahrefs_api_key?: string | null;
       semrush_api_key?: string | null;
-      openrouter_api_key?: string | null;
-      openrouter_model?: string | null;
+      claude_api_key?: string | null;
+      claude_model?: string | null;
     };
   }) {
     return request<{ data: AppSettings }>("/settings", {
@@ -135,7 +135,7 @@ export const api = {
       data: {
         ahrefs: ApiCreditsResult;
         semrush: ApiCreditsResult;
-        openrouter: ApiCreditsResult;
+        claude: ApiCreditsResult;
       };
     }>("/settings/api-credits", { method: "POST" });
   },

@@ -4,7 +4,6 @@ namespace App\Services\ContentAnalysis;
 
 use App\Services\Crawler\CrawlResult;
 use App\Services\Qualification\ContentStatus;
-use App\Services\Settings\ApiCredentialsService;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -22,16 +21,13 @@ final class OpenRouterContentClassifier implements ContentClassifier
         private readonly ?string $apiKey = null,
         private readonly ?string $model = null,
         private readonly ?string $baseUrl = null,
-        private readonly ?ApiCredentialsService $credentials = null,
         private readonly int $timeoutSeconds = 45,
     ) {
     }
 
     public function classify(string $domain, CrawlResult $crawl, array $categories): ClassifierResult
     {
-        $key = $this->apiKey
-            ?? $this->credentials?->openrouterKey()
-            ?? config('services.ai_classifier.key');
+        $key = $this->apiKey ?? config('services.openrouter.key');
 
         if (empty($key)) {
             return ClassifierResult::failed('openrouter_api_key_not_configured');
@@ -45,8 +41,7 @@ final class OpenRouterContentClassifier implements ContentClassifier
 
         $payload = [
             'model' => $this->model
-                ?? $this->credentials?->openrouterModel()
-                ?? config('services.ai_classifier.model'),
+                ?? config('services.openrouter.model', 'openai/gpt-4.1-mini'),
             'temperature' => 0,
             'response_format' => ['type' => 'json_object'],
             'messages' => [
@@ -120,7 +115,7 @@ final class OpenRouterContentClassifier implements ContentClassifier
 
     private function endpoint(): string
     {
-        $base = rtrim((string) ($this->baseUrl ?? config('services.ai_classifier.base_url')), '/');
+        $base = rtrim((string) ($this->baseUrl ?? config('services.openrouter.base_url', 'https://openrouter.ai/api/v1')), '/');
 
         return $base.'/chat/completions';
     }

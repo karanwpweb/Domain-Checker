@@ -134,7 +134,7 @@ export interface AppSettings {
   api_credentials?: {
     ahrefs: ApiCredentialStatus;
     semrush: ApiCredentialStatus;
-    openrouter: ApiCredentialStatus;
+    claude: ApiCredentialStatus;
   };
 }
 

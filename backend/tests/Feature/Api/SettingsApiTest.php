@@ -118,8 +118,8 @@ class SettingsApiTest extends TestCase
             'api_credentials' => [
                 'ahrefs_api_key' => 'ahrefs-secret-key-123456',
                 'semrush_api_key' => 'semrush-secret-key-123456',
-                'openrouter_api_key' => 'sk-or-v1-secret-key-123456',
-                'openrouter_model' => 'openai/gpt-4.1-mini',
+                'claude_api_key' => 'sk-ant-secret-key-123456',
+                'claude_model' => 'claude-haiku-4-5-20251001',
             ],
         ]);
 
@@ -152,15 +152,17 @@ class SettingsApiTest extends TestCase
         \Illuminate\Support\Facades\Http::fake([
             'api.ahrefs.com/*' => \Illuminate\Support\Facades\Http::response(['domain_rating' => 12], 200),
             'www.semrush.com/users/countapiunits.html*' => \Illuminate\Support\Facades\Http::response('12345', 200),
-            'openrouter.ai/api/v1/key' => \Illuminate\Support\Facades\Http::response([
-                'data' => ['usage' => 1.25, 'limit_remaining' => 8.75, 'is_free_tier' => false],
+            'api.anthropic.com/v1/models/*' => \Illuminate\Support\Facades\Http::response([
+                'id' => 'claude-haiku-4-5-20251001',
+                'display_name' => 'Claude Haiku 4.5',
             ], 200),
         ]);
 
         config([
             'services.ahrefs.key' => 'env-ahrefs',
             'services.semrush.key' => 'env-semrush',
-            'services.ai_classifier.key' => 'env-openrouter',
+            'services.anthropic.key' => 'env-claude',
+            'services.anthropic.model' => 'claude-haiku-4-5-20251001',
         ]);
 
         $this->actingAsRole('Admin');
@@ -170,7 +172,7 @@ class SettingsApiTest extends TestCase
             ->assertJsonPath('data.ahrefs.ok', true)
             ->assertJsonPath('data.semrush.ok', true)
             ->assertJsonPath('data.semrush.units_remaining', 12345)
-            ->assertJsonPath('data.openrouter.ok', true);
+            ->assertJsonPath('data.claude.ok', true);
     }
 
     public function test_seo_cannot_check_api_credits(): void

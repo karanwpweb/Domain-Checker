@@ -51,7 +51,7 @@ class ContentAnalysisPipelineTest extends TestCase
         $this->assertNull($result->classifierError);
     }
 
-    public function test_clean_crawl_uses_openrouter_niche_and_does_not_fail_when_ai_is_not_found(): void
+    public function test_clean_crawl_uses_ai_niche_and_does_not_fail_when_ai_is_not_found(): void
     {
         $classifier = new class implements ContentClassifier
         {

@@ -25,12 +25,12 @@ function SettingsForm() {
   const [sharePercent, setSharePercent] = useState("10");
   const [ahrefsKey, setAhrefsKey] = useState("");
   const [semrushKey, setSemrushKey] = useState("");
-  const [openrouterKey, setOpenrouterKey] = useState("");
-  const [openrouterModel, setOpenrouterModel] = useState("openai/gpt-4.1-mini");
+  const [claudeKey, setClaudeKey] = useState("");
+  const [claudeModel, setClaudeModel] = useState("claude-haiku-4-5-20251001");
   const [credits, setCredits] = useState<{
     ahrefs: ApiCreditsResult;
     semrush: ApiCreditsResult;
-    openrouter: ApiCreditsResult;
+    claude: ApiCreditsResult;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -46,7 +46,7 @@ function SettingsForm() {
         setSharePercent(
           String(Math.round(data.qualification_thresholds.exception_us_share_min * 1000) / 10),
         );
-        setOpenrouterModel(data.api_credentials?.openrouter.model ?? "openai/gpt-4.1-mini");
+        setClaudeModel(data.api_credentials?.claude.model ?? "claude-haiku-4-5-20251001");
       })
       .catch(() => setError("Could not load settings. Is the backend running?"))
       .finally(() => setLoading(false));
@@ -99,14 +99,14 @@ function SettingsForm() {
     const apiPayload: {
       ahrefs_api_key?: string;
       semrush_api_key?: string;
-      openrouter_api_key?: string;
-      openrouter_model?: string;
+      claude_api_key?: string;
+      claude_model?: string;
     } = {
-      openrouter_model: openrouterModel.trim() || undefined,
+      claude_model: claudeModel.trim() || undefined,
     };
     if (ahrefsKey.trim() !== "") apiPayload.ahrefs_api_key = ahrefsKey.trim();
     if (semrushKey.trim() !== "") apiPayload.semrush_api_key = semrushKey.trim();
-    if (openrouterKey.trim() !== "") apiPayload.openrouter_api_key = openrouterKey.trim();
+    if (claudeKey.trim() !== "") apiPayload.claude_api_key = claudeKey.trim();
 
     try {
       const { data } = await api.updateSettings({
@@ -121,10 +121,10 @@ function SettingsForm() {
       setSharePercent(
         String(Math.round(data.qualification_thresholds.exception_us_share_min * 1000) / 10),
       );
-      setOpenrouterModel(data.api_credentials?.openrouter.model ?? openrouterModel);
+      setClaudeModel(data.api_credentials?.claude.model ?? claudeModel);
       setAhrefsKey("");
       setSemrushKey("");
-      setOpenrouterKey("");
+      setClaudeKey("");
       setSaved(true);
     } catch (err) {
       setError(
@@ -197,23 +197,23 @@ function SettingsForm() {
             credit={credits?.semrush}
           />
           <CredentialField
-            label="OpenRouter API key"
-            meta={creds?.openrouter}
-            value={openrouterKey}
-            onChange={setOpenrouterKey}
-            credit={credits?.openrouter}
+            label="Claude API key (Anthropic)"
+            meta={creds?.claude}
+            value={claudeKey}
+            onChange={setClaudeKey}
+            credit={credits?.claude}
           />
           <label className="block space-y-1.5 text-sm">
-            <span className="font-medium">OpenRouter model</span>
+            <span className="font-medium">Claude model</span>
             <input
               type="text"
-              value={openrouterModel}
+              value={claudeModel}
               onChange={(e) => {
                 setSaved(false);
-                setOpenrouterModel(e.target.value);
+                setClaudeModel(e.target.value);
               }}
               className={monoFieldClass}
-              placeholder="openai/gpt-4.1-mini"
+              placeholder="claude-haiku-4-5-20251001"
             />
           </label>
         </div>

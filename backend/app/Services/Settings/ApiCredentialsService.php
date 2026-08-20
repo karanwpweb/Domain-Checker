@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Http;
 use Throwable;
 
 /**
- * API keys for Ahrefs / Semrush / OpenRouter.
+ * API keys for Ahrefs / Semrush / Claude (Anthropic).
  * Preference: Settings DB override → ENV fallback.
  * Full keys never leave the server; GET returns masked metadata only.
  */
@@ -20,7 +20,7 @@ final class ApiCredentialsService
      * @return array{
      *   ahrefs: array{configured: bool, source: string|null, masked_key: string|null},
      *   semrush: array{configured: bool, source: string|null, masked_key: string|null},
-     *   openrouter: array{configured: bool, source: string|null, masked_key: string|null, model: string}
+     *   claude: array{configured: bool, source: string|null, masked_key: string|null, model: string}
      * }
      */
     public function publicPayload(): array
@@ -28,8 +28,8 @@ final class ApiCredentialsService
         return [
             'ahrefs' => $this->publicEntry('ahrefs'),
             'semrush' => $this->publicEntry('semrush'),
-            'openrouter' => array_merge($this->publicEntry('openrouter'), [
-                'model' => $this->openrouterModel(),
+            'claude' => array_merge($this->publicEntry('claude'), [
+                'model' => $this->claudeModel(),
             ]),
         ];
     }
@@ -44,36 +44,39 @@ final class ApiCredentialsService
         return $this->resolveKey('semrush', (string) config('services.semrush.key', ''));
     }
 
-    public function openrouterKey(): ?string
+    public function claudeKey(): ?string
     {
-        return $this->resolveKey('openrouter', (string) config('services.ai_classifier.key', ''));
+        return $this->resolveKey(
+            'claude',
+            (string) config('services.anthropic.key', ''),
+        );
     }
 
-    public function openrouterModel(): string
+    public function claudeModel(): string
     {
         $stored = $this->stored();
-        $model = $stored['openrouter_model'] ?? null;
+        $model = $stored['claude_model'] ?? null;
 
         if (is_string($model) && trim($model) !== '') {
             return trim($model);
         }
 
-        return (string) config('services.ai_classifier.model', 'openai/gpt-4.1-mini');
+        return (string) config('services.anthropic.model', 'claude-haiku-4-5-20251001');
     }
 
     /**
      * @param  array{
      *   ahrefs_api_key?: string|null,
      *   semrush_api_key?: string|null,
-     *   openrouter_api_key?: string|null,
-     *   openrouter_model?: string|null
+     *   claude_api_key?: string|null,
+     *   claude_model?: string|null
      * }  $input
      */
     public function save(array $input, ?int $updatedBy): void
     {
         $stored = $this->stored();
 
-        foreach (['ahrefs' => 'ahrefs_api_key', 'semrush' => 'semrush_api_key', 'openrouter' => 'openrouter_api_key'] as $provider => $field) {
+        foreach (['ahrefs' => 'ahrefs_api_key', 'semrush' => 'semrush_api_key', 'claude' => 'claude_api_key'] as $provider => $field) {
             if (! array_key_exists($field, $input)) {
                 continue;
             }
@@ -91,12 +94,12 @@ final class ApiCredentialsService
             }
         }
 
-        if (array_key_exists('openrouter_model', $input) && is_string($input['openrouter_model'])) {
-            $model = trim($input['openrouter_model']);
+        if (array_key_exists('claude_model', $input) && is_string($input['claude_model'])) {
+            $model = trim($input['claude_model']);
             if ($model === '') {
-                unset($stored['openrouter_model']);
+                unset($stored['claude_model']);
             } else {
-                $stored['openrouter_model'] = $model;
+                $stored['claude_model'] = $model;
             }
         }
 
@@ -119,7 +122,7 @@ final class ApiCredentialsService
         return [
             'ahrefs' => $this->checkAhrefs(),
             'semrush' => $this->checkSemrush(),
-            'openrouter' => $this->checkOpenRouter(),
+            'claude' => $this->checkClaude(),
         ];
     }
 
@@ -152,7 +155,7 @@ final class ApiCredentialsService
         $envFallback ??= match ($provider) {
             'ahrefs' => (string) config('services.ahrefs.key', ''),
             'semrush' => (string) config('services.semrush.key', ''),
-            'openrouter' => (string) config('services.ai_classifier.key', ''),
+            'claude' => (string) config('services.anthropic.key', ''),
             default => '',
         };
 
@@ -275,22 +278,23 @@ final class ApiCredentialsService
     /**
      * @return array<string, mixed>
      */
-    private function checkOpenRouter(): array
+    private function checkClaude(): array
     {
-        $key = $this->openrouterKey();
+        $key = $this->claudeKey();
         if ($key === null) {
             return ['ok' => false, 'message' => 'API key not configured'];
         }
 
+        $model = $this->claudeModel();
+
         try {
-            $response = Http::withToken($key)
+            $response = Http::withHeaders([
+                'x-api-key' => $key,
+                'anthropic-version' => (string) config('services.anthropic.version', '2023-06-01'),
+            ])
                 ->acceptJson()
-                ->timeout(15)
-                ->withHeaders([
-                    'HTTP-Referer' => config('app.url', 'http://localhost:8000'),
-                    'X-Title' => 'Domain Checker',
-                ])
-                ->get(rtrim((string) config('services.ai_classifier.base_url'), '/').'/key');
+                ->timeout(20)
+                ->get(rtrim((string) config('services.anthropic.base_url', 'https://api.anthropic.com'), '/').'/v1/models/'.$model);
         } catch (Throwable) {
             return ['ok' => false, 'message' => 'Request failed'];
         }
@@ -299,40 +303,22 @@ final class ApiCredentialsService
             return ['ok' => false, 'message' => 'Unauthorized — check the API key'];
         }
 
-        if ($response->status() === 402) {
-            return ['ok' => false, 'message' => 'Insufficient credits'];
+        if ($response->status() === 404) {
+            return [
+                'ok' => false,
+                'message' => 'Model not found',
+                'detail' => $model,
+            ];
         }
 
         if ($response->failed()) {
-            return ['ok' => false, 'message' => 'OpenRouter unavailable (HTTP '.$response->status().')'];
+            return ['ok' => false, 'message' => 'Anthropic unavailable (HTTP '.$response->status().')'];
         }
-
-        $data = $response->json('data') ?? [];
-        $usage = $data['usage'] ?? null;
-        $limitRemaining = $data['limit_remaining'] ?? null;
-        $isFreeTier = (bool) ($data['is_free_tier'] ?? false);
-
-        $parts = [];
-        if (is_numeric($usage)) {
-            $parts[] = 'usage $'.number_format((float) $usage, 4);
-        }
-        if ($limitRemaining === null) {
-            $parts[] = 'no key spend cap';
-        } elseif (is_numeric($limitRemaining)) {
-            $parts[] = 'key remaining $'.number_format((float) $limitRemaining, 4);
-        }
-        if ($isFreeTier) {
-            $parts[] = 'free tier';
-        }
-
-        $ok = ! (is_numeric($limitRemaining) && (float) $limitRemaining <= 0);
 
         return [
-            'ok' => $ok,
-            'message' => $ok ? 'Key valid' : 'Key credit limit exhausted',
-            'usage' => is_numeric($usage) ? (float) $usage : null,
-            'limit_remaining' => is_numeric($limitRemaining) ? (float) $limitRemaining : $limitRemaining,
-            'detail' => $parts === [] ? null : implode(' · ', $parts),
+            'ok' => true,
+            'message' => 'Key valid',
+            'detail' => 'Model '.$model.' available',
         ];
     }
 }

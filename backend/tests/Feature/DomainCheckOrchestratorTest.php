@@ -17,9 +17,8 @@ class DomainCheckOrchestratorTest extends TestCase
     {
         parent::setUp();
 
-        // maxPages: 1 -> homepage only, no policy-page/sitemap fetches — keeps these
-        // tests' HTTP-call assertions about the metric providers, not crawl breadth
-        // (that's DomainCrawlerTest's job).
+        config(['services.anthropic.key' => 'test-anthropic-key']);
+
         $this->app->instance(DomainCrawler::class, new DomainCrawler(
             maxPages: 1,
             timeoutSeconds: 5,
@@ -35,13 +34,27 @@ class DomainCheckOrchestratorTest extends TestCase
         $category->keywords()->create(['term' => 'casino', 'type' => 'keyword']);
     }
 
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function anthropicJson(array $payload): array
+    {
+        return [
+            'content' => [[
+                'type' => 'text',
+                'text' => json_encode($payload),
+            ]],
+        ];
+    }
+
     public function test_restricted_content_fails_without_ever_calling_ahrefs_or_semrush(): void
     {
         $this->seedCasinoCategory();
 
         Http::fake([
             'https://casino-example.com/' => Http::response('<html><body>Best online casino bonuses!</body></html>', 200),
-            'openrouter.ai/*' => Http::response(['error' => 'should not be called'], 500),
+            'api.anthropic.com/*' => Http::response(['error' => 'should not be called'], 500),
             'api.ahrefs.com/*' => Http::response(['error' => 'should not be called'], 500),
             'api.semrush.com/*' => Http::response('should not be called', 500),
         ]);
@@ -54,7 +67,7 @@ class DomainCheckOrchestratorTest extends TestCase
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'ahrefs.com'));
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'semrush.com'));
-        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'openrouter.ai'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'anthropic.com'));
         $this->assertNull($check->metrics);
         $this->assertSame('Casino', $check->contentAnalysis->niche);
     }
@@ -63,21 +76,15 @@ class DomainCheckOrchestratorTest extends TestCase
     {
         Http::fake([
             'https://good-example.com/' => Http::response('<html><body>A perfectly normal SaaS blog.</body></html>', 200),
-            'openrouter.ai/*' => Http::response([
-                'choices' => [[
-                    'message' => [
-                        'content' => json_encode([
-                            'niche' => 'SaaS',
-                            'niche_confidence' => 0.9,
-                            'niche_reason' => 'Software blog',
-                            'restricted_status' => 'not_found',
-                            'restricted_category' => null,
-                            'restricted_confidence' => 0.9,
-                            'restricted_reason' => 'No restricted content',
-                        ]),
-                    ],
-                ]],
-            ], 200),
+            'api.anthropic.com/*' => Http::response($this->anthropicJson([
+                'niche' => 'SaaS',
+                'niche_confidence' => 0.9,
+                'niche_reason' => 'Software blog',
+                'restricted_status' => 'not_found',
+                'restricted_category' => null,
+                'restricted_confidence' => 0.9,
+                'restricted_reason' => 'No restricted content',
+            ]), 200),
             'api.ahrefs.com/*' => Http::response(['domain_rating' => ['domain_rating' => 70]], 200),
             'api.semrush.com/*' => Http::response("Database;Organic Traffic\nus;5000", 200),
         ]);
@@ -90,25 +97,19 @@ class DomainCheckOrchestratorTest extends TestCase
         $this->assertSame(5000, $check->metrics->us_traffic);
         $this->assertNull($check->metrics->worldwide_traffic);
 
-        Http::assertSentCount(4); // homepage + OpenRouter + DR + US traffic — no worldwide call
+        Http::assertSentCount(4); // homepage + Claude + DR + US traffic — no worldwide call
     }
 
     public function test_low_dr_domain_triggers_the_worldwide_traffic_fetch_for_the_exception(): void
     {
         Http::fake([
             'https://lowdr-example.com/' => Http::response('<html><body>A small blog.</body></html>', 200),
-            'openrouter.ai/*' => Http::response([
-                'choices' => [[
-                    'message' => [
-                        'content' => json_encode([
-                            'niche' => 'Personal Blog',
-                            'niche_confidence' => 0.8,
-                            'restricted_status' => 'not_found',
-                            'restricted_confidence' => 0.9,
-                        ]),
-                    ],
-                ]],
-            ], 200),
+            'api.anthropic.com/*' => Http::response($this->anthropicJson([
+                'niche' => 'Personal Blog',
+                'niche_confidence' => 0.8,
+                'restricted_status' => 'not_found',
+                'restricted_confidence' => 0.9,
+            ]), 200),
             'api.ahrefs.com/*' => Http::response(['domain_rating' => ['domain_rating' => 30]], 200),
             'api.semrush.com/*' => function ($request) {
                 $hasDatabase = str_contains((string) $request->url(), 'database=us');

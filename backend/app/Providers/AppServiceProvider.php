@@ -2,8 +2,8 @@
 
 namespace App\Providers;
 
+use App\Services\ContentAnalysis\AnthropicContentClassifier;
 use App\Services\ContentAnalysis\ContentClassifier;
-use App\Services\ContentAnalysis\OpenRouterContentClassifier;
 use App\Services\Crawler\DomainCrawler;
 use App\Services\Providers\AhrefsDomainRatingProvider;
 use App\Services\Providers\DomainRatingProvider;
@@ -32,7 +32,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         $this->app->bind(ContentClassifier::class, function ($app) {
-            return new OpenRouterContentClassifier(
+            return new AnthropicContentClassifier(
                 credentials: $app->make(ApiCredentialsService::class),
             );
         });

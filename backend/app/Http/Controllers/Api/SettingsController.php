@@ -48,8 +48,8 @@ class SettingsController extends Controller
             'api_credentials' => ['sometimes', 'array'],
             'api_credentials.ahrefs_api_key' => ['nullable', 'string', 'max:512'],
             'api_credentials.semrush_api_key' => ['nullable', 'string', 'max:512'],
-            'api_credentials.openrouter_api_key' => ['nullable', 'string', 'max:512'],
-            'api_credentials.openrouter_model' => ['nullable', 'string', 'max:128'],
+            'api_credentials.claude_api_key' => ['nullable', 'string', 'max:512'],
+            'api_credentials.claude_model' => ['nullable', 'string', 'max:128'],
         ]);
 
         $thresholds = $validated['qualification_thresholds'];
