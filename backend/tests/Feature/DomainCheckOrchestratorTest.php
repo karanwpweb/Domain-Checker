@@ -97,7 +97,12 @@ class DomainCheckOrchestratorTest extends TestCase
         $this->assertSame(5000, $check->metrics->us_traffic);
         $this->assertNull($check->metrics->worldwide_traffic);
 
-        Http::assertSentCount(4); // homepage + Claude + DR + US traffic — no worldwide call
+        // homepage + sitemap + Claude + DR + US traffic. The sitemap fetch is
+        // unconditional now (it used to be starved by the policy-page budget), and
+        // there is still no worldwide-traffic call because DR clears the minimum.
+        Http::assertSentCount(5);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'semrush')
+            && ! str_contains($request->url(), 'database=us'));
     }
 
     public function test_low_dr_domain_triggers_the_worldwide_traffic_fetch_for_the_exception(): void

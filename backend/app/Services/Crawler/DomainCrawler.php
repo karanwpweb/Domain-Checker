@@ -19,6 +19,11 @@ use Throwable;
  */
 final class DomainCrawler
 {
+    /** Sitemap URL text is scanned by the keyword layer at no HTTP cost — see fetchSitemapUrls(). */
+    private const MAX_SITEMAP_URLS = 3000;
+
+    private const MAX_CHILD_SITEMAPS = 10;
+
     public function __construct(
         private readonly int $maxPages = 15,
         private readonly int $timeoutSeconds = 10,
@@ -99,14 +104,22 @@ final class DomainCrawler
             }
         }
 
-        if ($pagesCrawled < $this->maxPages) {
+        // Unconditional, deliberately outside the $maxPages budget. That budget exists
+        // to bound HTML page fetches; gating the sitemap behind it meant 14 policy slugs
+        // against a 15-page budget consumed every slot and the sitemap was never fetched
+        // at all — which is how a casino article on aibudwp.com went undetected. The
+        // sitemap is the single highest-signal, cheapest source of article URLs, so it
+        // gets its own bound (MAX_CHILD_SITEMAPS) instead of competing for page slots.
+        {
             $sitemapUrls = $this->fetchSitemapUrls("{$baseUrl}/sitemap.xml");
             $pagesCrawled++;
 
             // Recording the URL text costs no extra fetch, so this isn't bounded by
-            // $maxPages (that budget is for actual HTTP requests) — just capped on
-            // its own so one huge sitemap can't blow up the evidence array.
-            foreach (array_slice($sitemapUrls, 0, 50) as $url) {
+            // $maxPages (that budget is for actual HTTP requests). Keep every URL the
+            // sitemap yielded: a site can bury one casino article among a thousand
+            // legitimate ones, and truncating here is what let aibudwp.com through.
+            // The LLM payload is capped separately by the classifier.
+            foreach ($sitemapUrls as $url) {
                 $evidence[] = new CrawlEvidenceItem(url: $url, pageType: 'sitemap', excerpt: $url);
             }
         }
@@ -183,7 +196,27 @@ final class DomainCrawler
     /**
      * @return string[]
      */
-    private function fetchSitemapUrls(string $sitemapUrl): array
+    /**
+     * Collects article URLs from a sitemap, following <sitemapindex> one level down.
+     *
+     * All three of these were real misses found on aibudwp.com, which hid a casino
+     * article behind an All-in-One-SEO sitemap index:
+     *
+     *  1. WordPress SEO plugins (AIOSEO, Yoast, RankMath) publish /sitemap.xml as a
+     *     <sitemapindex> of child sitemaps, not a <urlset>. Reading only $xml->url
+     *     returned zero URLs, so the crawler saw no articles at all.
+     *  2. Those plugins wrap <loc> in CDATA; SimpleXML needs LIBXML_NOCDATA or the
+     *     value casts to an empty string.
+     *  3. A single restricted article can sit anywhere in a 1,000+ URL sitemap, so a
+     *     small cap misses exactly the case this check exists to catch.
+     *
+     * URLs are free to scan — the keyword layer matches against the URL text with no
+     * extra HTTP request — so the cap here is generous. The LLM payload stays bounded
+     * separately by the classifier's own MAX_PAGES.
+     *
+     * @return string[]
+     */
+    private function fetchSitemapUrls(string $sitemapUrl, bool $followIndex = true): array
     {
         $response = $this->fetch($sitemapUrl);
 
@@ -192,15 +225,45 @@ final class DomainCrawler
         }
 
         try {
-            $xml = @simplexml_load_string($response['body']);
+            $xml = @simplexml_load_string($response['body'], 'SimpleXMLElement', LIBXML_NOCDATA);
             if ($xml === false) {
                 return [];
             }
 
+            // <sitemapindex> — recurse one level into the child sitemaps.
+            if (isset($xml->sitemap) && $followIndex) {
+                $urls = [];
+                $childCount = 0;
+
+                foreach ($xml->sitemap as $child) {
+                    if ($childCount >= self::MAX_CHILD_SITEMAPS) {
+                        break;
+                    }
+                    $childCount++;
+
+                    $childUrl = trim((string) $child->loc);
+                    if ($childUrl === '') {
+                        continue;
+                    }
+
+                    foreach ($this->fetchSitemapUrls($childUrl, followIndex: false) as $url) {
+                        $urls[] = $url;
+                        if (count($urls) >= self::MAX_SITEMAP_URLS) {
+                            return $urls;
+                        }
+                    }
+                }
+
+                return $urls;
+            }
+
             $urls = [];
             foreach ($xml->url ?? [] as $entry) {
-                $urls[] = (string) $entry->loc;
-                if (count($urls) >= 200) {
+                $loc = trim((string) $entry->loc);
+                if ($loc !== '') {
+                    $urls[] = $loc;
+                }
+                if (count($urls) >= self::MAX_SITEMAP_URLS) {
                     break;
                 }
             }
