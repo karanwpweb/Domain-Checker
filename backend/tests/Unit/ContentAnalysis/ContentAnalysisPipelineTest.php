@@ -146,6 +146,71 @@ class ContentAnalysisPipelineTest extends TestCase
         $this->assertSame('rules+ai', $result->analysisSource);
     }
 
+    /**
+     * On a multi-topic content farm, a flagged category is taken at face value even
+     * below the confidence threshold. The threshold protects focused publishers that
+     * cover a topic editorially; a farm has no editorial focus to be innocent about.
+     *
+     * Real cases: agilitypr.com flagged casino at 0.25 and dotmagazine.co.uk flagged
+     * crypto at 0.65. Both had genuine restricted content thrown away by the threshold
+     * and were then rejected on the vaguer multi-topic ground.
+     */
+    public function test_multi_topic_farm_confirms_a_low_confidence_restricted_flag(): void
+    {
+        $classifier = new class implements ContentClassifier
+        {
+            public function classify(string $domain, CrawlResult $crawl, array $categories, array $suspectedMatches = []): ClassifierResult
+            {
+                return ClassifierResult::ok(
+                    niche: 'Public Relations',
+                    nicheConfidence: 0.8,
+                    nicheReason: null,
+                    restrictedStatus: ContentStatus::Found,
+                    restrictedCategory: 'casino',
+                    restrictedConfidence: 0.25,
+                    restrictedReason: 'A few casino articles among unrelated industries.',
+                    isMultiTopic: true,
+                    multiTopicReason: 'Spans ecommerce, healthcare, fintech and gambling.',
+                );
+            }
+        };
+
+        $pipeline = new ContentAnalysisPipeline(new RestrictedContentAnalyzer, $classifier);
+        $result = $pipeline->analyze('farm.example', $this->crawl('A PR industry blog.'), [$this->casino()]);
+
+        $this->assertSame(ContentStatus::Found, $result->status);
+        $this->assertSame('casino', $result->category);
+        $this->assertTrue($result->isMultiTopic);
+    }
+
+    public function test_a_focused_site_keeps_the_confidence_protection(): void
+    {
+        // The same low confidence on a focused publisher must still be UNCLEAR — this is
+        // what stops healthline.com being failed for a vaccine-lottery article.
+        $classifier = new class implements ContentClassifier
+        {
+            public function classify(string $domain, CrawlResult $crawl, array $categories, array $suspectedMatches = []): ClassifierResult
+            {
+                return ClassifierResult::ok(
+                    niche: 'Health and Wellness',
+                    nicheConfidence: 0.95,
+                    nicheReason: null,
+                    restrictedStatus: ContentStatus::Found,
+                    restrictedCategory: 'gambling',
+                    restrictedConfidence: 0.25,
+                    restrictedReason: 'One article mentions a lottery.',
+                    isMultiTopic: false,
+                );
+            }
+        };
+
+        $pipeline = new ContentAnalysisPipeline(new RestrictedContentAnalyzer, $classifier);
+        $result = $pipeline->analyze('health.example', $this->crawl('A health publisher.'), [$this->casino()]);
+
+        $this->assertSame(ContentStatus::Unclear, $result->status);
+        $this->assertSame('ai_restricted_content_below_confidence_threshold', $result->reason);
+    }
+
     public function test_ai_found_below_confidence_becomes_unclear_not_fail(): void
     {
         $classifier = new class implements ContentClassifier

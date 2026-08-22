@@ -82,7 +82,21 @@ final class ContentAnalysisPipeline
 
         if ($ai->restrictedStatus === ContentStatus::Found) {
             $aiConfidence = $ai->restrictedConfidence ?? 0.0;
-            if ($aiConfidence >= $threshold) {
+
+            // The confidence threshold exists to protect focused publishers that cover a
+            // restricted topic editorially — a health site writing about a
+            // vaccine-incentive lottery, an SEO site reporting Google's gambling ad
+            // policy. That defence assumes an editorial focus to be innocent about.
+            //
+            // A multi-topic content farm has none: it publishes whatever it is paid to
+            // publish, which is precisely the spec's "appears willing to publish"
+            // (§4). So on a farm, a flagged category is taken at face value.
+            // agilitypr.com (casino, 0.25) and dotmagazine.co.uk (crypto, 0.65) both had
+            // real restricted content discarded by the threshold and were then rejected
+            // on the vaguer multi-topic ground instead.
+            $farmRemovesBenefitOfDoubt = $ai->isMultiTopic && $aiConfidence > 0.0;
+
+            if ($aiConfidence >= $threshold || $farmRemovesBenefitOfDoubt) {
                 $status = ContentStatus::Found;
                 $category = $ai->restrictedCategory;
                 $confidence = $aiConfidence;
