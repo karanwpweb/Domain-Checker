@@ -173,6 +173,78 @@ class DomainCrawlerTest extends TestCase
         );
     }
 
+    /**
+     * Regression: ccr-mag.com's /sitemap.xml 301-redirects to its homepage. The crawler
+     * followed the redirect, got HTML, failed to parse it as XML, and recorded zero URLs
+     * — hiding 25 casino articles behind a PASS. The real sitemap was declared only in
+     * robots.txt, at /sitemap_index.xml.
+     */
+    public function test_reads_the_sitemap_declared_in_robots_when_sitemap_xml_redirects_to_html(): void
+    {
+        $home = '<html><body>A commercial construction trade publication.</body></html>';
+
+        Http::fake([
+            'https://example.com/' => Http::response($home, 200),
+            'https://example.com/robots.txt' => Http::response(
+                "User-agent: *\nDisallow:\nSitemap: https://example.com/sitemap_index.xml\n", 200,
+            ),
+            // The trap: looks like a success, but the body is the homepage.
+            'https://example.com/sitemap.xml' => Http::response($home, 200),
+            'https://example.com/sitemap_index.xml' => Http::response(
+                '<?xml version="1.0"?><sitemapindex><sitemap><loc>https://example.com/post-sitemap1.xml</loc></sitemap></sitemapindex>', 200,
+            ),
+            'https://example.com/post-sitemap1.xml' => Http::response(
+                '<?xml version="1.0"?><urlset>'
+                .'<url><loc>https://example.com/office-fitout-trends/</loc></url>'
+                .'<url><loc>https://example.com/10-top-skilled-based-casino-games/</loc></url>'
+                .'</urlset>', 200,
+            ),
+        ]);
+
+        $result = $this->crawler(slugs: [])->crawl('example.com');
+
+        $urls = array_map(fn ($e) => $e->url, $result->evidence);
+        $this->assertContains(
+            'https://example.com/10-top-skilled-based-casino-games/',
+            $urls,
+            'a sitemap declared only in robots.txt must still be read',
+        );
+    }
+
+    public function test_follows_many_child_sitemaps_not_just_the_first_few(): void
+    {
+        // ccr-mag.com splits into 43 child sitemaps; reading only the first handful
+        // misses most of the site.
+        $children = '';
+        $fakes = [
+            'https://example.com/' => Http::response('<html><body>Blog.</body></html>', 200),
+            'https://example.com/robots.txt' => Http::response('', 404),
+        ];
+
+        for ($i = 1; $i <= 20; $i++) {
+            $children .= "<sitemap><loc>https://example.com/post-sitemap{$i}.xml</loc></sitemap>";
+            $fakes["https://example.com/post-sitemap{$i}.xml"] = Http::response(
+                '<?xml version="1.0"?><urlset><url><loc>https://example.com/post-'.$i.'/</loc></url></urlset>', 200,
+            );
+        }
+
+        // The restricted article sits in the last child sitemap.
+        $fakes['https://example.com/post-sitemap20.xml'] = Http::response(
+            '<?xml version="1.0"?><urlset><url><loc>https://example.com/best-casino-bonuses/</loc></url></urlset>', 200,
+        );
+
+        $fakes['https://example.com/sitemap_index.xml'] = Http::response(
+            '<?xml version="1.0"?><sitemapindex>'.$children.'</sitemapindex>', 200,
+        );
+
+        Http::fake($fakes);
+
+        $result = $this->crawler(slugs: [])->crawl('example.com');
+
+        $urls = array_map(fn ($e) => $e->url, $result->evidence);
+        $this->assertContains('https://example.com/best-casino-bonuses/', $urls);
+    }
+
     public function test_keeps_every_sitemap_url_so_a_lone_restricted_article_is_not_truncated_away(): void
     {
         // The real case: one casino article among a thousand legitimate posts. The old

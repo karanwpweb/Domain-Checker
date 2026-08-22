@@ -20,9 +20,22 @@ use Throwable;
 final class DomainCrawler
 {
     /** Sitemap URL text is scanned by the keyword layer at no HTTP cost — see fetchSitemapUrls(). */
-    private const MAX_SITEMAP_URLS = 3000;
+    private const MAX_SITEMAP_URLS = 25000;
 
-    private const MAX_CHILD_SITEMAPS = 10;
+    /**
+     * Child sitemaps are real HTTP requests, but they are fetched concurrently and a
+     * large publisher legitimately splits into dozens — ccr-mag.com has 43, and reading
+     * only the first 10 would have missed most of its 25 casino articles.
+     */
+    private const MAX_CHILD_SITEMAPS = 50;
+
+    /** Sitemap locations to try when robots.txt declares none. */
+    private const FALLBACK_SITEMAP_PATHS = [
+        '/sitemap_index.xml',
+        '/sitemap.xml',
+        '/wp-sitemap.xml',
+        '/sitemap-index.xml',
+    ];
 
     public function __construct(
         private readonly int $maxPages = 15,
@@ -111,7 +124,7 @@ final class DomainCrawler
         // sitemap is the single highest-signal, cheapest source of article URLs, so it
         // gets its own bound (MAX_CHILD_SITEMAPS) instead of competing for page slots.
         {
-            $sitemapUrls = $this->fetchSitemapUrls("{$baseUrl}/sitemap.xml");
+            $sitemapUrls = $this->discoverSitemapUrls($baseUrl);
             $pagesCrawled++;
 
             // Recording the URL text costs no extra fetch, so this isn't bounded by
@@ -216,11 +229,118 @@ final class DomainCrawler
      *
      * @return string[]
      */
+    /**
+     * Finds the site's real sitemap, then returns every article URL it lists.
+     *
+     * Hardcoding /sitemap.xml is not enough, as ccr-mag.com proved: there, /sitemap.xml
+     * 301-redirects to the homepage, so the crawler followed the redirect, got HTML,
+     * failed to parse it as XML, and silently recorded zero URLs — hiding 25 casino
+     * articles behind a PASS. The real sitemap was at /sitemap_index.xml, declared only
+     * in robots.txt.
+     *
+     * So: ask robots.txt first (authoritative), fall back to the common paths, and treat
+     * a non-XML body as "no sitemap here" rather than as an empty one.
+     *
+     * @return string[]
+     */
+    private function discoverSitemapUrls(string $baseUrl): array
+    {
+        $candidates = [];
+
+        $robots = $this->fetch("{$baseUrl}/robots.txt");
+        if ($robots !== null && ! $robots['timedOut'] && $robots['status'] < 400) {
+            if (preg_match_all('/^\s*sitemap:\s*(\S+)/im', $robots['body'], $matches) > 0) {
+                $candidates = $matches[1];
+            }
+        }
+
+        foreach (self::FALLBACK_SITEMAP_PATHS as $path) {
+            $candidates[] = $baseUrl.$path;
+        }
+
+        foreach (array_unique($candidates) as $candidate) {
+            // .rss/.xsl siblings are declared alongside real sitemaps; skip the noise.
+            if (str_ends_with($candidate, '.rss') || str_ends_with($candidate, '.xsl')) {
+                continue;
+            }
+
+            $urls = $this->fetchSitemapUrls($candidate);
+            if ($urls !== []) {
+                return $urls;
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * Fetches child sitemaps concurrently and flattens their <loc> values.
+     *
+     * @param  string[]  $childUrls
+     * @return string[]
+     */
+    private function fetchChildSitemaps(array $childUrls): array
+    {
+        $responses = Http::pool(fn (Pool $pool) => array_map(
+            fn (string $url) => $pool->as($url)
+                ->withUserAgent($this->userAgent)
+                ->timeout($this->timeoutSeconds)
+                ->get($url),
+            $childUrls,
+        ));
+
+        $urls = [];
+
+        foreach ($childUrls as $childUrl) {
+            $response = $responses[$childUrl] ?? null;
+
+            if (! $response instanceof Response
+                || $response->status() >= 400
+                || ! $this->looksLikeXml($response->body())) {
+                continue;
+            }
+
+            $xml = @simplexml_load_string($response->body(), 'SimpleXMLElement', LIBXML_NOCDATA);
+            if ($xml === false) {
+                continue;
+            }
+
+            foreach ($xml->url ?? [] as $entry) {
+                $loc = trim((string) $entry->loc);
+                if ($loc !== '') {
+                    $urls[] = $loc;
+                }
+                if (count($urls) >= self::MAX_SITEMAP_URLS) {
+                    return $urls;
+                }
+            }
+        }
+
+        return $urls;
+    }
+
+    private function looksLikeXml(string $body): bool
+    {
+        $head = ltrim(mb_substr($body, 0, 400));
+
+        return str_starts_with($head, '<?xml')
+            || str_contains($head, '<urlset')
+            || str_contains($head, '<sitemapindex');
+    }
+
     private function fetchSitemapUrls(string $sitemapUrl, bool $followIndex = true): array
     {
         $response = $this->fetch($sitemapUrl);
 
         if ($response === null || $response['timedOut'] || $response['status'] >= 400) {
+            return [];
+        }
+
+        // A redirect to an HTML page is the trap that hid ccr-mag.com's casino articles:
+        // the fetch succeeds, the parse fails, and an empty result is indistinguishable
+        // from "this site has no sitemap". Reject non-XML up front so the caller keeps
+        // trying other candidates.
+        if (! $this->looksLikeXml($response['body'])) {
             return [];
         }
 
@@ -230,31 +350,22 @@ final class DomainCrawler
                 return [];
             }
 
-            // <sitemapindex> — recurse one level into the child sitemaps.
+            // <sitemapindex> — fetch the child sitemaps concurrently. A large publisher
+            // splits into dozens of them (ccr-mag.com: 43), so doing this sequentially
+            // would dominate the crawl.
             if (isset($xml->sitemap) && $followIndex) {
-                $urls = [];
-                $childCount = 0;
-
+                $childUrls = [];
                 foreach ($xml->sitemap as $child) {
-                    if ($childCount >= self::MAX_CHILD_SITEMAPS) {
-                        break;
-                    }
-                    $childCount++;
-
                     $childUrl = trim((string) $child->loc);
-                    if ($childUrl === '') {
-                        continue;
+                    if ($childUrl !== '') {
+                        $childUrls[] = $childUrl;
                     }
-
-                    foreach ($this->fetchSitemapUrls($childUrl, followIndex: false) as $url) {
-                        $urls[] = $url;
-                        if (count($urls) >= self::MAX_SITEMAP_URLS) {
-                            return $urls;
-                        }
+                    if (count($childUrls) >= self::MAX_CHILD_SITEMAPS) {
+                        break;
                     }
                 }
 
-                return $urls;
+                return $childUrls === [] ? [] : $this->fetchChildSitemaps($childUrls);
             }
 
             $urls = [];
