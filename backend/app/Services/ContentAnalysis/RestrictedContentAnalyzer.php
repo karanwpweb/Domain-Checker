@@ -74,6 +74,7 @@ final class RestrictedContentAnalyzer
         }
 
         $suspected = [];
+        $volumeSignals = [];
 
         foreach ($categories as $category) {
             $urlHits = [];
@@ -130,25 +131,40 @@ final class RestrictedContentAnalyzer
                 ];
             }
 
+            // Volume is a strong hint but NOT a verdict, which is the lesson from a batch
+            // of legitimate publishers: healthline.com matched "lottery" three times on
+            // a study about vaccine-incentive lotteries, seroundtable.com matched
+            // "gambling" on Google Ads policy news, and a16z.com matched "web3" on VC
+            // research. All three were hard-failed because volume used to bypass the LLM
+            // — the only layer that can read intent. Now the count is attached to the
+            // signal and the model decides; thesun.co.uk (47 hits on real Sun Vegas
+            // gambling) and ccr-mag.com (343) are still caught, because the model can
+            // see how many there are.
             if (count($urlHits) >= self::MIN_STRONG_URL_HITS) {
                 $firstUrl = (string) array_key_first($urlHits);
-
-                return $this->found(
-                    $category, $urlHits[$firstUrl], $firstUrl,
-                    count($urlHits).' separate articles matching "'.$urlHits[$firstUrl].'"',
-                );
+                $volumeSignals[] = [
+                    'category' => $category->slug,
+                    'term' => $urlHits[$firstUrl],
+                    'url' => $firstUrl,
+                    'page_type' => 'sitemap',
+                    'match_count' => count($urlHits),
+                ];
             }
         }
+
+        // Volume signals lead: they carry a count, which is what lets the model separate
+        // "47 gambling articles" from "3 articles that happen to say lottery".
+        $signals = [...$volumeSignals, ...$suspected];
 
         return new ContentAnalysisResult(
             status: ContentStatus::NotFound,
             category: null,
-            confidence: $suspected === [] ? 1.0 : 0.5,
-            reason: $suspected === []
+            confidence: $signals === [] ? 1.0 : 0.5,
+            reason: $signals === []
                 ? 'no_restricted_keywords_matched'
                 : 'weak_signals_pending_ai_review',
             evidenceRefs: array_map(fn ($item) => $item->url, $crawl->evidence),
-            suspectedMatches: array_slice($suspected, 0, 25),
+            suspectedMatches: array_slice($signals, 0, 25),
         );
     }
 

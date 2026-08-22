@@ -66,7 +66,13 @@ class RestrictedContentAnalyzerTest extends TestCase
         $this->assertSame('casino', $result->category);
     }
 
-    public function test_three_or_more_matching_article_urls_become_strong_evidence(): void
+    /**
+     * Volume is reported with a count for the model to weigh, not treated as a verdict.
+     * Hard-failing on volume alone wrongly rejected healthline.com (3x "lottery" on a
+     * vaccine-incentive study), seroundtable.com (Google Ads policy news) and a16z.com
+     * (VC crypto research) — the LLM is the only layer that can read intent.
+     */
+    public function test_repeated_article_matches_are_reported_with_a_count_not_hard_failed(): void
     {
         $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
             new CrawlEvidenceItem('https://example.com/best-casino-sites/', 'sitemap', 'https://example.com/best-casino-sites/'),
@@ -76,8 +82,24 @@ class RestrictedContentAnalyzerTest extends TestCase
 
         $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
 
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+        $this->assertSame('weak_signals_pending_ai_review', $result->reason);
+        $this->assertSame(3, $result->suspectedMatches[0]['match_count']);
+        $this->assertSame('casino', $result->suspectedMatches[0]['category']);
+    }
+
+    public function test_a_dedicated_section_still_hard_fails_without_the_llm(): void
+    {
+        // Unambiguous declarations keep bypassing the model — that is the cheap path.
+        $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
+            new CrawlEvidenceItem('https://example.com/gaming/blackjack/', 'sitemap', 'https://example.com/gaming/blackjack/'),
+        ]);
+
+        $category = new CategoryRules(slug: 'casino', label: 'Casino', keywords: ['blackjack']);
+        $result = $this->analyzer->analyze($crawl, [$category]);
+
         $this->assertSame(ContentStatus::Found, $result->status);
-        $this->assertStringContainsString('3 separate articles', $result->reason);
+        $this->assertStringContainsString('dedicated', $result->reason);
     }
 
     /**

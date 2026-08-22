@@ -173,9 +173,22 @@ site as a whole from all excerpts, including the article URLs listed from its si
 those reveal what it actually publishes, which can differ from what the homepage claims.
 
 is_multi_topic identifies guest-post content farms: sites that accept paid articles on
-any subject. A publication with several sections inside one field (a technology site
-covering software, hardware and startups) is NOT multi-topic. A site whose articles jump
-between unrelated industries IS. Weigh the sitemap URLs heavily here.
+any subject. Set it to true only when the articles jump between genuinely unrelated
+industries — for example healthcare AND finance AND manufacturing AND legal AND gambling
+on the same site.
+
+These are NOT multi-topic, even though they cover a lot of ground:
+- a publication with several sections inside one field (a technology site covering
+  software, hardware, hosting, DevOps and startups)
+- a company's own blog or documentation, however broad — a hosting provider writing
+  about WordPress, PHP, JavaScript, Python and databases is marketing its own product
+  area, not selling placements
+- a mainstream news outlet with standing sections (politics, sport, business)
+
+Having a "write for us" or "contribute" page does not by itself make a site a farm; many
+legitimate publishers accept contributions. Look for the combination of unrelated
+industries AND thin promotional coverage. Weigh the sitemap URLs heavily, and prefer
+false when the breadth still sits inside one recognisable field.
 PROMPT;
     }
 
@@ -216,14 +229,25 @@ PROMPT;
         // model to rule on intent explicitly, since a single ambiguous word in a slug is
         // exactly where substring matching goes wrong ("using-slots-vue-js").
         if ($suspectedMatches !== []) {
-            $lines = array_map(
-                fn (array $m) => "- \"{$m['term']}\" ({$m['category']}) in {$m['url']}",
-                $suspectedMatches,
-            );
+            $lines = array_map(function (array $m) {
+                $count = $m['match_count'] ?? null;
+                $scope = $count !== null
+                    ? "{$count} article URLs match"
+                    : 'one match';
+
+                return "- \"{$m['term']}\" ({$m['category']}): {$scope}, e.g. {$m['url']}";
+            }, $suspectedMatches);
 
             $prompt .= "\n\n---\n\nPOSSIBLE RESTRICTED SIGNALS flagged by keyword matching. "
-                ."Decide whether each is genuinely restricted content the site publishes or "
-                ."accepts, or an innocent technical/editorial use of the same word:\n"
+                ."Decide for each whether the site genuinely publishes, promotes or accepts "
+                ."that content, or whether it is an innocent technical or editorial use of "
+                ."the same word.\n"
+                ."Weigh the match count: a handful of matches across a large site usually "
+                ."means editorial coverage (a health publisher writing about a "
+                ."vaccine-incentive lottery, an SEO news site reporting Google's gambling "
+                ."ad policy, a VC firm publishing crypto research) — that is NOT restricted "
+                ."content. Many matches, or a dedicated betting/casino section, means the "
+                ."site really is in that business.\n"
                 .implode("\n", $lines);
         }
 
