@@ -1,6 +1,6 @@
 "use client";
 
-import { describeReason } from "@/lib/explain";
+import { describeReason, nicheCategoryLabel } from "@/lib/explain";
 import type { ContentAnalysis, DomainCheck, Metrics, Verdict } from "@/lib/types";
 import { VerdictBadge } from "./VerdictBadge";
 
@@ -68,7 +68,9 @@ export function CheckResult({ check }: { check: DomainCheck }) {
           hint={
             content?.classifier_error
               ? "Could not classify"
-              : content?.niche_reason ?? undefined
+              : [nicheCategoryLabel(content?.niche_category ?? null), content?.niche_reason]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
           }
         />
         <Fact
@@ -89,6 +91,14 @@ export function CheckResult({ check }: { check: DomainCheck }) {
           hint={usHint(check, metrics, content)}
         />
       </div>
+
+      {content?.is_multi_topic && (
+        <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface-2)]/50 px-3.5 py-2.5 text-sm text-[var(--ink-soft)]">
+          <span className="font-semibold text-[var(--foreground)]">Multi-topic site.</span>{" "}
+          {content.multi_topic_reason ??
+            "Publishes across unrelated subjects, typical of a paid guest-post farm."}
+        </p>
+      )}
 
       {shouldShowException(check, metrics) && (
         <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface-2)]/50 px-3.5 py-2.5 text-sm text-[var(--ink-soft)]">

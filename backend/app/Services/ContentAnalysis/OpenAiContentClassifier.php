@@ -19,6 +19,11 @@ use Throwable;
  * ClassifierResult::failed() so the caller can fall back to the keyword layer instead
  * of failing the domain check.
  */
+/**
+ * UNUSED — superseded by AnthropicContentClassifier, which is the bound implementation.
+ * Kept only so the OpenAI path is recoverable; it does not receive the suspected-match
+ * adjudication prompt the Anthropic classifier does. Safe to delete.
+ */
 final class OpenAiContentClassifier implements ContentClassifier
 {
     private const ENDPOINT = 'https://api.openai.com/v1/chat/completions';
@@ -35,7 +40,12 @@ final class OpenAiContentClassifier implements ContentClassifier
     ) {
     }
 
-    public function classify(string $domain, CrawlResult $crawl, array $categories): ClassifierResult
+    public function classify(
+        string $domain,
+        CrawlResult $crawl,
+        array $categories,
+        array $suspectedMatches = [],
+    ): ClassifierResult
     {
         $key = $this->apiKey ?? config('services.openai.key');
 

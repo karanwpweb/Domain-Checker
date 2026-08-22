@@ -128,6 +128,82 @@ class QualificationEngineTest extends TestCase
                 Verdict::Review,
                 'worldwide_traffic_unavailable',
             ],
+
+            // --- Approved-niche relaxed DR floor (fix #5) ---
+            'approved niche at DR 45 with real traffic -> PASS on the relaxed floor' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 45, worldwideTraffic: null, usTraffic: 5_000,
+                    nicheCategory: 'web_design_development'),
+                new QualificationThresholds,
+                Verdict::Pass,
+                'approved_niche_relaxed_dr:web_design_development',
+            ],
+            'approved niche exactly at the relaxed floor -> PASS (inclusive >=)' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 40, worldwideTraffic: null, usTraffic: 1_000,
+                    nicheCategory: 'software_development'),
+                new QualificationThresholds,
+                Verdict::Pass,
+                'approved_niche_relaxed_dr:software_development',
+            ],
+            'approved niche below the relaxed floor -> no relaxation applies' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 39, worldwideTraffic: 1_000, usTraffic: 2_000,
+                    nicheCategory: 'software_development'),
+                new QualificationThresholds,
+                Verdict::Fail,
+                'dr_and_traffic_below_threshold',
+            ],
+            // The exact aibudwp.com shape: approved niche, DR over the relaxed floor, but
+            // almost no US traffic. The relaxation moves the DR bar only.
+            'approved niche but traffic below the minimum -> FAIL, relaxation is DR-only' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 51, worldwideTraffic: 652, usTraffic: 262,
+                    nicheCategory: 'web_design_development'),
+                new QualificationThresholds,
+                Verdict::Fail,
+                'dr_and_traffic_below_threshold',
+            ],
+            'unapproved niche gets no relaxation' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 45, worldwideTraffic: 1_000, usTraffic: 5_000,
+                    nicheCategory: 'food_cooking'),
+                new QualificationThresholds,
+                Verdict::Fail,
+                'dr_and_traffic_below_threshold',
+            ],
+            'relaxation disabled -> approved niche falls back to the standard floor' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 45, worldwideTraffic: 1_000, usTraffic: 5_000,
+                    nicheCategory: 'software_development'),
+                new QualificationThresholds(approvedNicheEnabled: false),
+                Verdict::Fail,
+                'dr_and_traffic_below_threshold',
+            ],
+            'restricted content still beats an approved niche' => [
+                new QualificationInput(ContentStatus::Found, 'casino', dr: 80, worldwideTraffic: 100_000, usTraffic: 50_000,
+                    nicheCategory: 'software_development'),
+                new QualificationThresholds,
+                Verdict::Fail,
+                'restricted_content:casino',
+            ],
+
+            // --- Multi-topic content farms (fix #5) ---
+            'multi-topic site -> FAIL regardless of strong metrics' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 80, worldwideTraffic: 500_000, usTraffic: 200_000,
+                    nicheCategory: 'other', isMultiTopic: true),
+                new QualificationThresholds,
+                Verdict::Fail,
+                'multi_topic_content_farm',
+            ],
+            'multi-topic beats the approved-niche relaxation too' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 45, worldwideTraffic: null, usTraffic: 9_000,
+                    nicheCategory: 'software_development', isMultiTopic: true),
+                new QualificationThresholds,
+                Verdict::Fail,
+                'multi_topic_content_farm',
+            ],
+            'multi-topic rejection can be turned off in settings' => [
+                new QualificationInput(ContentStatus::NotFound, dr: 80, worldwideTraffic: null, usTraffic: 200_000,
+                    nicheCategory: 'other', isMultiTopic: true),
+                new QualificationThresholds(rejectMultiTopic: false),
+                Verdict::Pass,
+                'dr_and_us_traffic_meet_minimum',
+            ],
         ];
     }
 

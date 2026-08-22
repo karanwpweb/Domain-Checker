@@ -13,6 +13,7 @@ use App\Services\Providers\TrafficProvider;
 use App\Services\Qualification\ContentStatus;
 use App\Services\Qualification\QualificationEngine;
 use App\Services\Qualification\QualificationInput;
+use App\Services\Qualification\QualificationThresholds;
 use App\Services\Qualification\Verdict;
 use App\Services\Settings\SettingsRepository;
 
@@ -90,16 +91,35 @@ final class DomainCheckOrchestrator
             'niche_reason' => $contentResult->nicheReason,
             'analysis_source' => $contentResult->analysisSource,
             'classifier_error' => $contentResult->classifierError,
+            'niche_category' => $contentResult->nicheCategory,
+            'is_multi_topic' => $contentResult->isMultiTopic,
+            'multi_topic_reason' => $contentResult->multiTopicReason,
         ]);
 
         $thresholds = $this->settings->qualificationThresholds();
 
-        if ($contentResult->status === ContentStatus::Found) {
-            // Fix #1 (PLAN.md §0): stop here, no paid DR/traffic call for a domain
-            // that's already going to FAIL on content grounds.
-            $qualificationInput = new QualificationInput($contentResult->status, $contentResult->category);
+        // Both of these are content-grounds rejections, so they short-circuit before any
+        // paid DR/traffic call — same reasoning as PLAN.md §0 fix #1.
+        $rejectedOnContent = $contentResult->status === ContentStatus::Found
+            || ($thresholds->rejectMultiTopic && $contentResult->isMultiTopic);
+
+        if ($rejectedOnContent) {
+            $qualificationInput = new QualificationInput(
+                $contentResult->status,
+                $contentResult->category,
+                nicheCategory: $contentResult->nicheCategory,
+                isMultiTopic: $contentResult->isMultiTopic,
+            );
         } else {
-            $qualificationInput = $this->fetchMetricsAndBuildInput($check, $domain, $contentResult->status, $contentResult->category, $thresholds->drMin);
+            $qualificationInput = $this->fetchMetricsAndBuildInput(
+                $check,
+                $domain,
+                $contentResult->status,
+                $contentResult->category,
+                $thresholds,
+                $contentResult->nicheCategory,
+                $contentResult->isMultiTopic,
+            );
         }
 
         $result = $this->qualificationEngine->evaluate($qualificationInput, $thresholds);
@@ -125,8 +145,15 @@ final class DomainCheckOrchestrator
         return $this->process($this->enqueue($rawInput, $userId, $bulkJobId));
     }
 
-    private function fetchMetricsAndBuildInput(DomainCheck $check, Domain $domain, ContentStatus $contentStatus, ?string $category, int $drMin): QualificationInput
-    {
+    private function fetchMetricsAndBuildInput(
+        DomainCheck $check,
+        Domain $domain,
+        ContentStatus $contentStatus,
+        ?string $category,
+        QualificationThresholds $thresholds,
+        ?string $nicheCategory = null,
+        bool $isMultiTopic = false,
+    ): QualificationInput {
         $drResult = $this->ratingProvider->getDomainRating($domain->normalized_domain);
         $usResult = $this->trafficProvider->getUsTraffic($domain->normalized_domain);
 
@@ -134,10 +161,21 @@ final class DomainCheckOrchestrator
         $usTraffic = $usResult->success ? $usResult->traffic : null;
 
         // Cost optimization (PLAN.md §0 fix #3): worldwide traffic is only fetched when
-        // DR is actually below the minimum — that's the only branch that reads it.
+        // the low-DR exception is the one thing that could still change the verdict —
+        // it is the only branch that reads it, and it costs ~1,220 Semrush units against
+        // ~10 for the US query.
+        //
+        // The approved-niche rule (fix #5) resolves *before* that exception, so a domain
+        // it already passes must not trigger the expensive fetch.
+        $approvedNicheWouldPass = $thresholds->approvedNicheEnabled
+            && $nicheCategory !== null
+            && in_array($nicheCategory, $thresholds->approvedNicheCategories, true)
+            && $dr !== null && $dr >= $thresholds->approvedNicheDrMin
+            && $usTraffic !== null && $usTraffic >= $thresholds->usTrafficMin;
+
         $worldwideTraffic = null;
         $worldwideResult = null;
-        if ($dr !== null && $dr < $drMin) {
+        if ($dr !== null && $dr < $thresholds->drMin && ! $approvedNicheWouldPass) {
             $worldwideResult = $this->trafficProvider->getWorldwideTraffic($domain->normalized_domain);
             $worldwideTraffic = $worldwideResult->success ? $worldwideResult->traffic : null;
         }
@@ -163,7 +201,15 @@ final class DomainCheckOrchestrator
             ]),
         ]);
 
-        return new QualificationInput($contentStatus, $category, $dr, $worldwideTraffic, $usTraffic);
+        return new QualificationInput(
+            $contentStatus,
+            $category,
+            $dr,
+            $worldwideTraffic,
+            $usTraffic,
+            $nicheCategory,
+            $isMultiTopic,
+        );
     }
 
     private function finishAsInvalid(DomainCheck $check, string $reason): DomainCheck

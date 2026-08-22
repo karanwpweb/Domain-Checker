@@ -9,8 +9,12 @@ export interface ContentAnalysis {
   reason: string;
   evidence_refs: string[] | null;
   niche: string | null;
+  /** Fixed taxonomy value the qualification rules key off, e.g. "software_development". */
+  niche_category: string | null;
   niche_confidence: number | null;
   niche_reason: string | null;
+  is_multi_topic: boolean;
+  multi_topic_reason: string | null;
   analysis_source: "rules" | "rules+ai" | null;
   classifier_error: string | null;
 }

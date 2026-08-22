@@ -19,6 +19,18 @@ namespace App\Services\Qualification;
  * as "missing data" (-> REVIEW) only when it was actually required to evaluate the
  * exception. The caller (metric orchestrator) is expected to skip the expensive fetch
  * accordingly, mirroring how it already skips DR/traffic entirely on FOUND.
+ *
+ * Two niche-driven rules were added on top of the spec (PLAN.md §0 fix #5):
+ *
+ *  - Multi-topic rejection: a site the classifier judges to cover many unrelated
+ *    subjects (a guest-post content farm) FAILs on content grounds, checked before any
+ *    metric so no DR or traffic figure can override it.
+ *  - Approved-niche relaxed DR: domains in an approved NicheCategory pass at
+ *    approvedNicheDrMin (40) instead of drMin (55). The US-traffic minimum still
+ *    applies, so this widens the DR gate only.
+ *
+ * Both key off the fixed NicheCategory enum rather than the freeform niche label,
+ * because no string match on model-authored prose is a safe rule input.
  */
 final class QualificationEngine
 {
@@ -28,6 +40,20 @@ final class QualificationEngine
             return new QualificationResult(
                 verdict: Verdict::Fail,
                 reason: 'restricted_content:'.($input->contentCategory ?? 'unknown'),
+                exceptionTriggered: false,
+                usShare: null,
+                thresholdsUsed: $thresholds->toArray(),
+            );
+        }
+
+        // Multi-topic rejection sits here, immediately after restricted content and
+        // before any metric is consulted: like restricted content it is a content-quality
+        // rejection that no DR or traffic figure should be able to override. A site
+        // covering many unrelated subjects is the classic guest-post farm.
+        if ($thresholds->rejectMultiTopic && $input->isMultiTopic) {
+            return new QualificationResult(
+                verdict: Verdict::Fail,
+                reason: 'multi_topic_content_farm',
                 exceptionTriggered: false,
                 usShare: null,
                 thresholdsUsed: $thresholds->toArray(),
@@ -50,6 +76,26 @@ final class QualificationEngine
             return new QualificationResult(
                 verdict: Verdict::Pass,
                 reason: 'dr_and_us_traffic_meet_minimum',
+                exceptionTriggered: false,
+                usShare: $input->usShare(),
+                thresholdsUsed: $thresholds->toArray(),
+            );
+        }
+
+        // Approved-niche relaxation: software/web-development domains pass at a lower DR
+        // floor. Only the DR bar moves — the US-traffic minimum is unchanged, so a
+        // low-traffic domain in an approved niche still fails. Placed after the standard
+        // PASS (which it can only widen) and before the low-DR exception, so an approved
+        // domain at DR 45 with real traffic passes outright instead of going to REVIEW.
+        if ($thresholds->approvedNicheEnabled
+            && $input->nicheCategory !== null
+            && in_array($input->nicheCategory, $thresholds->approvedNicheCategories, true)
+            && $input->dr >= $thresholds->approvedNicheDrMin
+            && $input->usTraffic >= $thresholds->usTrafficMin
+        ) {
+            return new QualificationResult(
+                verdict: Verdict::Pass,
+                reason: 'approved_niche_relaxed_dr:'.$input->nicheCategory,
                 exceptionTriggered: false,
                 usShare: $input->usShare(),
                 thresholdsUsed: $thresholds->toArray(),

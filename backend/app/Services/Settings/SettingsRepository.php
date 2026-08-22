@@ -25,6 +25,12 @@ final class SettingsRepository
             exceptionWorldwideMin: (int) ($stored['exception_worldwide_min'] ?? 20_000),
             exceptionUsShareMin: (float) ($stored['exception_us_share_min'] ?? 0.10),
             exceptionResult: Verdict::from($stored['exception_result'] ?? 'review'),
+            approvedNicheEnabled: (bool) ($stored['approved_niche_enabled'] ?? true),
+            approvedNicheCategories: is_array($stored['approved_niche_categories'] ?? null)
+                ? array_values($stored['approved_niche_categories'])
+                : ['software_development', 'web_design_development'],
+            approvedNicheDrMin: (int) ($stored['approved_niche_dr_min'] ?? 40),
+            rejectMultiTopic: (bool) ($stored['reject_multi_topic'] ?? true),
         );
     }
 

@@ -7,22 +7,49 @@ use App\Services\Crawler\CrawlStatus;
 use App\Services\Qualification\ContentStatus;
 
 /**
- * Rules-layer + context-layer of the cascade in task(20260819-055811).md §4/§18. The
- * AI classification layer (stage 3) is intentionally not implemented yet — no AI vendor
- * has been chosen (PLAN.md §11) — so cases the rules layer can't resolve confidently
- * currently fall out as NOT_FOUND once the crawl completed cleanly with no keyword hits,
- * rather than UNCLEAR. That's a known gap, not a design decision: revisit once an AI
- * classifier is wired in behind this same analyzer, for the ambiguous cases the plain
- * keyword layer is bound to miss (§4's news-article-about-gambling style false negatives
- * included).
+ * Rules layer + context layer of the cascade in task(20260819-055811).md §4/§18.
+ *
+ * Two lessons are baked in here, both from real false results:
+ *
+ * 1. **Word boundaries, not substrings.** Substring matching failed embarrassingly once
+ *    the crawler started seeing thousands of sitemap URLs: `adult` matched
+ *    "designing-for-older-adults" (an accessibility article), `crypto` matched
+ *    "cryptocurrency-blockchain-node-js" (a technical Node.js piece — the spec's own
+ *    §18 false-positive example), and `slots` matched "using-slots-vue-js" (a Vue
+ *    framework feature). All three hard-failed smashingmagazine.com.
+ *
+ * 2. **Weak evidence must not hard-fail.** One stray article URL among 3,000 is not the
+ *    same claim as a dedicated casino section, yet both used to produce FOUND — which is
+ *    permanent and un-overridable. So evidence is now graded:
+ *
+ *    STRONG -> FOUND (a hard rejection, and cheap: the pipeline skips the LLM)
+ *      - a hit on a publishing-policy page: the site stating what it will accept
+ *      - a hit in a section/category path segment (/casino/, /category/gambling/)
+ *      - an admin-configured url_pattern hit
+ *      - MIN_STRONG_URL_HITS or more distinct article URLs in the same category
+ *
+ *    WEAK -> reported as suspectedMatches, status left NOT_FOUND
+ *      - one or two article URLs, or a bare mention in page text
+ *      The pipeline hands these to the LLM to adjudicate intent, which is the only layer
+ *      that can tell "Vue slots" from "casino slots". That is what stage 3 is for.
  *
  * Pure function, no I/O — mirrors QualificationEngine/DomainNormalizer. Categories are
  * plain CategoryRules, not Eloquent models, built by the caller.
  */
 final class RestrictedContentAnalyzer
 {
+    /** Distinct article-URL hits in one category that together become strong evidence. */
+    private const MIN_STRONG_URL_HITS = 3;
+
+    /** Page types that represent the site declaring its own publishing policy. */
+    private const POLICY_PAGE_TYPES = [
+        'write_for_us', 'guest_post', 'guest_posting', 'contribute', 'contributors',
+        'sponsored_content', 'sponsored_post', 'advertise', 'advertising',
+        'editorial_policy', 'editorial_guidelines',
+    ];
+
     /**
-     * @param  CategoryRules[]  $categories  checked in array order — first match wins
+     * @param  CategoryRules[]  $categories  checked in array order — first strong match wins
      */
     public function analyze(CrawlResult $crawl, array $categories): ContentAnalysisResult
     {
@@ -46,28 +73,69 @@ final class RestrictedContentAnalyzer
             );
         }
 
+        $suspected = [];
+
         foreach ($categories as $category) {
+            $urlHits = [];
+
             foreach ($crawl->evidence as $item) {
-                $text = mb_strtolower($item->excerpt);
-                $url = mb_strtolower($item->url);
+                $text = $this->normalize($item->excerpt);
+                $url = $this->normalize($item->url);
+                $isPolicyPage = in_array($item->pageType, self::POLICY_PAGE_TYPES, true);
 
-                $match = $this->firstMatch($text, [...$category->keywords, ...$category->phrases])
-                    ?? $this->firstMatch($url, $category->urlPatterns);
+                // Admin-configured URL patterns are an explicit instruction — substring
+                // matching is intended here, and a hit is strong on its own.
+                $patternHit = $this->firstSubstring(mb_strtolower($item->url), $category->urlPatterns);
+                if ($patternHit !== null && ! $this->isExcluded($text, $category)) {
+                    return $this->found($category, $patternHit, $item->url, "url pattern \"{$patternHit}\"");
+                }
 
-                if ($match === null) {
+                $terms = [...$category->keywords, ...$category->phrases];
+                $textHit = $this->firstWord($text, $terms);
+                $urlHit = $this->firstWord($url, $terms);
+
+                if ($textHit === null && $urlHit === null) {
                     continue;
                 }
 
-                if ($this->firstMatch($text, $category->exclusions) !== null) {
+                if ($this->isExcluded($text, $category)) {
                     continue;
                 }
 
-                return new ContentAnalysisResult(
-                    status: ContentStatus::Found,
-                    category: $category->slug,
-                    confidence: 0.9,
-                    reason: "matched \"{$match}\" on {$item->pageType} page",
-                    evidenceRefs: [$item->url],
+                // The site's own policy page naming a restricted category is the
+                // strongest signal short of a dedicated section.
+                if ($isPolicyPage && $textHit !== null) {
+                    return $this->found(
+                        $category, $textHit, $item->url,
+                        "\"{$textHit}\" on the {$item->pageType} page",
+                    );
+                }
+
+                if ($urlHit !== null && $this->looksLikeSection($item->url, $urlHit)) {
+                    return $this->found(
+                        $category, $urlHit, $item->url,
+                        "dedicated \"{$urlHit}\" section",
+                    );
+                }
+
+                if ($urlHit !== null) {
+                    $urlHits[$item->url] = $urlHit;
+                }
+
+                $suspected[] = [
+                    'category' => $category->slug,
+                    'term' => $urlHit ?? $textHit,
+                    'url' => $item->url,
+                    'page_type' => $item->pageType,
+                ];
+            }
+
+            if (count($urlHits) >= self::MIN_STRONG_URL_HITS) {
+                $firstUrl = (string) array_key_first($urlHits);
+
+                return $this->found(
+                    $category, $urlHits[$firstUrl], $firstUrl,
+                    count($urlHits).' separate articles matching "'.$urlHits[$firstUrl].'"',
                 );
             }
         }
@@ -75,16 +143,85 @@ final class RestrictedContentAnalyzer
         return new ContentAnalysisResult(
             status: ContentStatus::NotFound,
             category: null,
-            confidence: 1.0,
-            reason: 'no_restricted_keywords_matched',
+            confidence: $suspected === [] ? 1.0 : 0.5,
+            reason: $suspected === []
+                ? 'no_restricted_keywords_matched'
+                : 'weak_signals_pending_ai_review',
             evidenceRefs: array_map(fn ($item) => $item->url, $crawl->evidence),
+            suspectedMatches: array_slice($suspected, 0, 25),
         );
+    }
+
+    private function found(CategoryRules $category, string $term, string $url, string $why): ContentAnalysisResult
+    {
+        return new ContentAnalysisResult(
+            status: ContentStatus::Found,
+            category: $category->slug,
+            confidence: 0.95,
+            reason: $why,
+            evidenceRefs: [$url],
+        );
+    }
+
+    /** Lowercases and turns URL/word separators into spaces so \b works on slugs. */
+    private function normalize(string $value): string
+    {
+        $value = mb_strtolower($value);
+
+        return (string) preg_replace('#[/\-_.?=&+:,]+#', ' ', $value);
+    }
+
+    /**
+     * True when the term occupies its own path segment, i.e. a section rather than one
+     * word inside an article slug. "/casino/" or "/category/casino/" — not
+     * "/chatbots-in-the-casino-world/".
+     */
+    private function looksLikeSection(string $url, string $term): bool
+    {
+        $segments = array_filter(explode('/', mb_strtolower(parse_url($url, PHP_URL_PATH) ?? '')));
+        $term = mb_strtolower($term);
+
+        foreach ($segments as $segment) {
+            if ($segment === $term || $segment === $term.'s') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isExcluded(string $normalizedText, CategoryRules $category): bool
+    {
+        return $this->firstWord($normalizedText, $category->exclusions) !== null;
+    }
+
+    /**
+     * Whole-word match. This is the fix for `adult` matching "adults" and `crypto`
+     * matching "cryptocurrency"; multi-word phrases are matched as a unit.
+     *
+     * @param  string[]  $terms
+     */
+    private function firstWord(string $normalizedHaystack, array $terms): ?string
+    {
+        foreach ($terms as $term) {
+            $term = trim(mb_strtolower($term));
+            if ($term === '') {
+                continue;
+            }
+
+            $pattern = '/\b'.preg_quote($this->normalize($term), '/').'\b/u';
+            if (preg_match($pattern, $normalizedHaystack) === 1) {
+                return $term;
+            }
+        }
+
+        return null;
     }
 
     /**
      * @param  string[]  $terms
      */
-    private function firstMatch(string $haystack, array $terms): ?string
+    private function firstSubstring(string $haystack, array $terms): ?string
     {
         foreach ($terms as $term) {
             if ($term !== '' && str_contains($haystack, mb_strtolower($term))) {

@@ -30,7 +30,12 @@ class RestrictedContentAnalyzerTest extends TestCase
         );
     }
 
-    public function test_keyword_match_on_homepage_returns_found(): void
+    /**
+     * A keyword in homepage text is a weak signal, not a verdict: the same match fires
+     * on a casino homepage and on a tech article titled "cryptocurrency explained". The
+     * analyzer reports it for the LLM to adjudicate rather than hard-failing.
+     */
+    public function test_keyword_in_homepage_text_is_reported_as_a_weak_signal(): void
     {
         $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
             new CrawlEvidenceItem('https://example.com/', 'homepage', 'Welcome to our online casino, play slots now!'),
@@ -38,9 +43,69 @@ class RestrictedContentAnalyzerTest extends TestCase
 
         $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
 
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+        $this->assertSame('weak_signals_pending_ai_review', $result->reason);
+        $this->assertNotEmpty($result->suspectedMatches);
+        $this->assertSame('casino', $result->suspectedMatches[0]['category']);
+    }
+
+    public function test_restricted_keyword_on_a_publishing_policy_page_is_a_hard_fail(): void
+    {
+        // The site declaring what it accepts is the strongest signal short of a section.
+        $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
+            new CrawlEvidenceItem(
+                'https://example.com/write-for-us',
+                'write_for_us',
+                'We accept guest posts on tech, and casino and betting topics are welcome.',
+            ),
+        ]);
+
+        $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
+
         $this->assertSame(ContentStatus::Found, $result->status);
         $this->assertSame('casino', $result->category);
-        $this->assertSame(['https://example.com/'], $result->evidenceRefs);
+    }
+
+    public function test_three_or_more_matching_article_urls_become_strong_evidence(): void
+    {
+        $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
+            new CrawlEvidenceItem('https://example.com/best-casino-sites/', 'sitemap', 'https://example.com/best-casino-sites/'),
+            new CrawlEvidenceItem('https://example.com/casino-bonus-codes/', 'sitemap', 'https://example.com/casino-bonus-codes/'),
+            new CrawlEvidenceItem('https://example.com/new-casino-review/', 'sitemap', 'https://example.com/new-casino-review/'),
+        ]);
+
+        $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
+
+        $this->assertSame(ContentStatus::Found, $result->status);
+        $this->assertStringContainsString('3 separate articles', $result->reason);
+    }
+
+    /**
+     * The false positives that hard-failed smashingmagazine.com and css-tricks.com:
+     * "older adults", Vue "slots", and a technical cryptocurrency article. Whole-word
+     * matching kills two outright; the third stays weak for the LLM to judge.
+     */
+    public function test_technical_and_editorial_lookalikes_do_not_hard_fail(): void
+    {
+        $categories = [
+            new CategoryRules(slug: 'adult', label: 'Adult', keywords: ['adult']),
+            new CategoryRules(slug: 'crypto', label: 'Crypto', keywords: ['crypto']),
+        ];
+
+        $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
+            new CrawlEvidenceItem('https://example.com/guide-designing-older-adults/', 'sitemap', 'https://example.com/guide-designing-older-adults/'),
+            new CrawlEvidenceItem('https://example.com/cryptocurrency-blockchain-node-js/', 'sitemap', 'https://example.com/cryptocurrency-blockchain-node-js/'),
+            new CrawlEvidenceItem('https://example.com/using-slots-vue-js/', 'sitemap', 'https://example.com/using-slots-vue-js/'),
+        ]);
+
+        $result = $this->analyzer->analyze($crawl, $categories);
+
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+        $this->assertSame(
+            'no_restricted_keywords_matched',
+            $result->reason,
+            '"adults" and "cryptocurrency" must not match "adult" and "crypto" at all',
+        );
     }
 
     public function test_url_pattern_match_on_sitemap_entry_returns_found(): void
@@ -89,7 +154,7 @@ class RestrictedContentAnalyzerTest extends TestCase
         $this->assertSame('crawl_blocked', $result->reason);
     }
 
-    public function test_first_matching_category_wins_when_multiple_configured(): void
+    public function test_first_matching_category_is_reported_first_among_weak_signals(): void
     {
         $crypto = new CategoryRules(slug: 'crypto', label: 'Crypto', keywords: ['bitcoin']);
         $casino = $this->casinoCategory();
@@ -100,6 +165,9 @@ class RestrictedContentAnalyzerTest extends TestCase
 
         $result = $this->analyzer->analyze($crawl, [$crypto, $casino]);
 
-        $this->assertSame('crypto', $result->category);
+        // A news site "covering" these is the §18 false positive, so neither category
+        // hard-fails; category order still governs which signal is reported first.
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+        $this->assertSame('crypto', $result->suspectedMatches[0]['category']);
     }
 }

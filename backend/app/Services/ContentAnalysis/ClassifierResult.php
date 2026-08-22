@@ -5,9 +5,11 @@ namespace App\Services\ContentAnalysis;
 use App\Services\Qualification\ContentStatus;
 
 /**
- * What the AI layer returns. Carries two independent judgements:
+ * What the AI layer returns. Carries three independent judgements:
  *
- *  - the site's niche (its actual subject matter), which no keyword rule can determine
+ *  - the site's niche — a human-readable label plus a fixed NicheCategory value that
+ *    qualification rules can key off safely
+ *  - whether the site is a multi-topic content farm
  *  - a restricted-content verdict, as stage 3 of the §4/§18 cascade
  *
  * A failed call is represented by failed() rather than an exception: a classifier
@@ -25,6 +27,9 @@ final readonly class ClassifierResult
         public ?float $restrictedConfidence,
         public ?string $restrictedReason,
         public ?string $errorReason,
+        public ?string $nicheCategory = null,
+        public bool $isMultiTopic = false,
+        public ?string $multiTopicReason = null,
     ) {
     }
 
@@ -36,11 +41,14 @@ final readonly class ClassifierResult
         ?string $restrictedCategory,
         ?float $restrictedConfidence,
         ?string $restrictedReason,
+        ?string $nicheCategory = null,
+        bool $isMultiTopic = false,
+        ?string $multiTopicReason = null,
     ): self {
         return new self(
             true, $niche, $nicheConfidence, $nicheReason,
             $restrictedStatus, $restrictedCategory, $restrictedConfidence, $restrictedReason,
-            null,
+            null, $nicheCategory, $isMultiTopic, $multiTopicReason,
         );
     }
 

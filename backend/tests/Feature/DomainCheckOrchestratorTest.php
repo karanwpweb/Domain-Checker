@@ -52,8 +52,14 @@ class DomainCheckOrchestratorTest extends TestCase
     {
         $this->seedCasinoCategory();
 
+        // A dedicated /casino/ section is strong evidence, so this rejects on the keyword
+        // layer alone. A bare mention in homepage text would instead be a weak signal
+        // routed to the classifier — see ContentAnalysisPipelineTest.
         Http::fake([
-            'https://casino-example.com/' => Http::response('<html><body>Best online casino bonuses!</body></html>', 200),
+            'https://casino-example.com/' => Http::response('<html><body>Welcome.</body></html>', 200),
+            'https://casino-example.com/sitemap.xml' => Http::response(
+                '<?xml version="1.0"?><urlset><url><loc>https://casino-example.com/category/casino/</loc></url></urlset>', 200,
+            ),
             'api.anthropic.com/*' => Http::response(['error' => 'should not be called'], 500),
             'api.ahrefs.com/*' => Http::response(['error' => 'should not be called'], 500),
             'api.semrush.com/*' => Http::response('should not be called', 500),

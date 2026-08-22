@@ -24,12 +24,16 @@ class DomainContentAnalysis extends Model
         'niche_reason',
         'analysis_source',
         'classifier_error',
+        'niche_category',
+        'is_multi_topic',
+        'multi_topic_reason',
     ];
 
     protected $casts = [
         'confidence' => 'float',
         'niche_confidence' => 'float',
         'evidence_refs' => 'array',
+        'is_multi_topic' => 'boolean',
     ];
 
     public function domainCheck(): BelongsTo

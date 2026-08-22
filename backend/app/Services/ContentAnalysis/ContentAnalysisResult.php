@@ -20,40 +20,18 @@ final readonly class ContentAnalysisResult
         public ?string $nicheReason = null,
         public string $analysisSource = 'rules',
         public ?string $classifierError = null,
+        /** Fixed NicheCategory value — the safe rule input, unlike the freeform label. */
+        public ?string $nicheCategory = null,
+        public bool $isMultiTopic = false,
+        public ?string $multiTopicReason = null,
+        /**
+         * Weak keyword signals the rules layer refused to hard-fail on — one or two
+         * stray article URLs, or a bare text mention. Handed to the LLM to adjudicate
+         * intent. Shape: {category, term, url, page_type}.
+         *
+         * @var array<int, array{category: string, term: string, url: string, page_type: string}>
+         */
+        public array $suspectedMatches = [],
     ) {
-    }
-
-    public function withNiche(
-        ?string $niche,
-        ?float $nicheConfidence,
-        ?string $nicheReason,
-    ): self {
-        return new self(
-            $this->status, $this->category, $this->confidence, $this->reason,
-            $this->evidenceRefs, $niche, $nicheConfidence, $nicheReason,
-            $this->analysisSource, $this->classifierError,
-        );
-    }
-
-    public function withSource(string $source, ?string $classifierError = null): self
-    {
-        return new self(
-            $this->status, $this->category, $this->confidence, $this->reason,
-            $this->evidenceRefs, $this->niche, $this->nicheConfidence, $this->nicheReason,
-            $source, $classifierError,
-        );
-    }
-
-    public function withRestricted(
-        ContentStatus $status,
-        ?string $category,
-        float $confidence,
-        string $reason,
-    ): self {
-        return new self(
-            $status, $category, $confidence, $reason,
-            $this->evidenceRefs, $this->niche, $this->nicheConfidence, $this->nicheReason,
-            $this->analysisSource, $this->classifierError,
-        );
     }
 }

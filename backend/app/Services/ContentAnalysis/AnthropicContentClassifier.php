@@ -17,6 +17,9 @@ final class AnthropicContentClassifier implements ContentClassifier
 
     private const MAX_EXCERPT_CHARS = 1500;
 
+    /** Sitemap URLs are cheap tokens and the best evidence of what a site publishes. */
+    private const MAX_SITEMAP_URLS_IN_PROMPT = 120;
+
     public function __construct(
         private readonly ?string $apiKey = null,
         private readonly ?string $model = null,
@@ -26,7 +29,12 @@ final class AnthropicContentClassifier implements ContentClassifier
     ) {
     }
 
-    public function classify(string $domain, CrawlResult $crawl, array $categories): ClassifierResult
+    public function classify(
+        string $domain,
+        CrawlResult $crawl,
+        array $categories,
+        array $suspectedMatches = [],
+    ): ClassifierResult
     {
         $key = $this->apiKey
             ?? $this->credentials?->claudeKey()
@@ -56,7 +64,7 @@ final class AnthropicContentClassifier implements ContentClassifier
             'messages' => [
                 [
                     'role' => 'user',
-                    'content' => $this->userPrompt($domain, $crawl),
+                    'content' => $this->userPrompt($domain, $crawl, $suspectedMatches),
                 ],
             ],
         ];
@@ -108,6 +116,11 @@ final class AnthropicContentClassifier implements ContentClassifier
             $restrictedCategory = null;
         }
 
+        // Unknown or missing category degrades to Other rather than throwing — the niche
+        // taxonomy must never be able to fail a check.
+        $nicheCategory = NicheCategory::tryFrom((string) ($parsed['niche_category'] ?? ''))
+            ?? NicheCategory::Other;
+
         return ClassifierResult::ok(
             niche: $this->nullableString($parsed['niche'] ?? null),
             nicheConfidence: $this->clampConfidence($parsed['niche_confidence'] ?? null),
@@ -116,6 +129,9 @@ final class AnthropicContentClassifier implements ContentClassifier
             restrictedCategory: is_string($restrictedCategory) && $restrictedCategory !== '' ? $restrictedCategory : null,
             restrictedConfidence: $this->clampConfidence($parsed['restricted_confidence'] ?? null),
             restrictedReason: $this->nullableString($parsed['restricted_reason'] ?? null),
+            nicheCategory: $nicheCategory->value,
+            isMultiTopic: (bool) ($parsed['is_multi_topic'] ?? false),
+            multiTopicReason: $this->nullableString($parsed['multi_topic_reason'] ?? null),
         );
     }
 
@@ -133,33 +149,85 @@ final class AnthropicContentClassifier implements ContentClassifier
     {
         $list = $allowedLabels === [] ? 'casino, gambling, betting, crypto, pornography, adult' : implode(', ', $allowedLabels);
 
+        $categories = implode(', ', NicheCategory::values());
+
         return <<<PROMPT
 You classify a website from crawled excerpts.
 
 Return JSON only (no markdown) with these keys:
 - niche: short subject-matter label for what the site is about (e.g. "Technology", "Home Cooking", "Sports News"). Not a restricted-content slug.
+- niche_category: exactly one of these fixed values: {$categories}
 - niche_confidence: number from 0 to 1
 - niche_reason: one sentence
+- is_multi_topic: true if the site publishes across many unrelated subjects (for example technology AND health AND finance AND gambling) rather than covering one coherent field; false for a focused site
+- multi_topic_reason: one sentence naming the unrelated subjects you saw, or null when is_multi_topic is false
 - restricted_status: "found", "not_found", or "unclear"
 - restricted_category: one of these slugs if found, otherwise null: {$list}
 - restricted_confidence: number from 0 to 1
 - restricted_reason: one sentence
 
 Restricted means the domain publishes, promotes, accepts, or appears willing to publish that content — not merely discussing it as news or policy.
+
+For niche_category pick the closest match; use "other" only when nothing fits. Judge the
+site as a whole from all excerpts, including the article URLs listed from its sitemap —
+those reveal what it actually publishes, which can differ from what the homepage claims.
+
+is_multi_topic identifies guest-post content farms: sites that accept paid articles on
+any subject. A publication with several sections inside one field (a technology site
+covering software, hardware and startups) is NOT multi-topic. A site whose articles jump
+between unrelated industries IS. Weigh the sitemap URLs heavily here.
 PROMPT;
     }
 
-    private function userPrompt(string $domain, CrawlResult $crawl): string
+    /**
+     * @param  array<int, array{category: string, term: string, url: string, page_type: string}>  $suspectedMatches
+     */
+    private function userPrompt(string $domain, CrawlResult $crawl, array $suspectedMatches = []): string
     {
-        $pages = array_slice($crawl->evidence, 0, self::MAX_PAGES);
-        $chunks = [];
+        $pages = [];
+        $sitemapUrls = [];
 
+        foreach ($crawl->evidence as $item) {
+            if ($item->pageType === 'sitemap') {
+                $sitemapUrls[] = $item->url;
+
+                continue;
+            }
+            if (count($pages) < self::MAX_PAGES) {
+                $pages[] = $item;
+            }
+        }
+
+        $chunks = [];
         foreach ($pages as $item) {
             $excerpt = mb_substr($item->excerpt, 0, self::MAX_EXCERPT_CHARS);
             $chunks[] = "[{$item->pageType}] {$item->url}\n{$excerpt}";
         }
 
-        return "Domain: {$domain}\n\n".implode("\n\n---\n\n", $chunks);
+        $prompt = "Domain: {$domain}\n\n".implode("\n\n---\n\n", $chunks);
+
+        if ($sitemapUrls !== []) {
+            $sample = array_slice($sitemapUrls, 0, self::MAX_SITEMAP_URLS_IN_PROMPT);
+            $prompt .= "\n\n---\n\n[article URLs from sitemap, ".count($sitemapUrls)." total]\n"
+                .implode("\n", $sample);
+        }
+
+        // The keyword layer found these but judged them too weak to reject on. Ask the
+        // model to rule on intent explicitly, since a single ambiguous word in a slug is
+        // exactly where substring matching goes wrong ("using-slots-vue-js").
+        if ($suspectedMatches !== []) {
+            $lines = array_map(
+                fn (array $m) => "- \"{$m['term']}\" ({$m['category']}) in {$m['url']}",
+                $suspectedMatches,
+            );
+
+            $prompt .= "\n\n---\n\nPOSSIBLE RESTRICTED SIGNALS flagged by keyword matching. "
+                ."Decide whether each is genuinely restricted content the site publishes or "
+                ."accepts, or an innocent technical/editorial use of the same word:\n"
+                .implode("\n", $lines);
+        }
+
+        return $prompt;
     }
 
     /**

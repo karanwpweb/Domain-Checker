@@ -44,9 +44,30 @@ final class ContentAnalysisPipeline
             );
         }
 
-        $ai = $this->classifier->classify($domain, $crawl, $categories);
+        // Weak keyword signals reach the model as explicit questions rather than being
+        // silently dropped or hard-failed — see RestrictedContentAnalyzer's docblock.
+        $ai = $this->classifier->classify($domain, $crawl, $categories, $rules->suspectedMatches);
 
         if (! $ai->success) {
+            // Weak signals with no adjudicator is the one case where falling back to the
+            // keyword verdict is unsafe: the rules layer deliberately withheld judgement,
+            // so "not_found" here would quietly PASS a domain that flagged for casino or
+            // crypto. Send it to a human instead (spec §20 — never a silent pass).
+            if ($rules->suspectedMatches !== []) {
+                return $this->withMeta(
+                    new ContentAnalysisResult(
+                        status: ContentStatus::Unclear,
+                        category: $rules->suspectedMatches[0]['category'] ?? null,
+                        confidence: 0.0,
+                        reason: 'weak_signals_unadjudicated: classifier unavailable',
+                        evidenceRefs: $rules->evidenceRefs,
+                        suspectedMatches: $rules->suspectedMatches,
+                    ),
+                    analysisSource: 'rules',
+                    classifierError: $ai->errorReason,
+                );
+            }
+
             return $this->withMeta(
                 $rules,
                 analysisSource: 'rules',
@@ -90,6 +111,9 @@ final class ContentAnalysisPipeline
             nicheConfidence: $ai->nicheConfidence,
             nicheReason: $ai->nicheReason,
             analysisSource: 'rules+ai',
+            nicheCategory: $ai->nicheCategory,
+            isMultiTopic: $ai->isMultiTopic,
+            multiTopicReason: $ai->multiTopicReason,
         );
     }
 
@@ -118,6 +142,9 @@ final class ContentAnalysisPipeline
         ?string $nicheReason = null,
         string $analysisSource = 'rules',
         ?string $classifierError = null,
+        ?string $nicheCategory = null,
+        bool $isMultiTopic = false,
+        ?string $multiTopicReason = null,
     ): ContentAnalysisResult {
         return new ContentAnalysisResult(
             status: $result->status,
@@ -130,6 +157,9 @@ final class ContentAnalysisPipeline
             nicheReason: $nicheReason ?? $result->nicheReason,
             analysisSource: $analysisSource,
             classifierError: $classifierError,
+            nicheCategory: $nicheCategory ?? $result->nicheCategory,
+            isMultiTopic: $isMultiTopic || $result->isMultiTopic,
+            multiTopicReason: $multiTopicReason ?? $result->multiTopicReason,
         );
     }
 }

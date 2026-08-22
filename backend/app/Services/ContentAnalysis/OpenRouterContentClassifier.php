@@ -25,7 +25,12 @@ final class OpenRouterContentClassifier implements ContentClassifier
     ) {
     }
 
-    public function classify(string $domain, CrawlResult $crawl, array $categories): ClassifierResult
+    public function classify(
+        string $domain,
+        CrawlResult $crawl,
+        array $categories,
+        array $suspectedMatches = [],
+    ): ClassifierResult
     {
         $key = $this->apiKey ?? config('services.openrouter.key');
 

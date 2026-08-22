@@ -99,11 +99,40 @@ export const REASON_LABELS: Record<string, string> = {
   us_traffic_unavailable: "US traffic could not be retrieved — not a rejection.",
   worldwide_traffic_unavailable:
     "Worldwide traffic could not be retrieved, so the exception could not be evaluated.",
+  multi_topic_content_farm:
+    "The site publishes across many unrelated subjects, which is the signature of a paid guest-post farm. Rejected on content grounds, so metrics cannot override it.",
 };
+
+/** Human-readable names for the fixed niche taxonomy. */
+export const NICHE_CATEGORY_LABELS: Record<string, string> = {
+  software_development: "Software Development",
+  web_design_development: "Web Design & Development",
+  technology_general: "Technology (general)",
+  marketing_seo: "Marketing & SEO",
+  business_finance: "Business & Finance",
+  ecommerce: "E-commerce",
+  news_media: "News & Media",
+  health_wellness: "Health & Wellness",
+  food_cooking: "Food & Cooking",
+  travel_lifestyle: "Travel & Lifestyle",
+  home_garden: "Home & Garden",
+  education: "Education",
+  entertainment_sports: "Entertainment & Sports",
+  other: "Other / unclassified",
+};
+
+export function nicheCategoryLabel(value: string | null): string | null {
+  if (!value) return null;
+  return NICHE_CATEGORY_LABELS[value] ?? value.replace(/_/g, " ");
+}
 
 export function describeReason(reason: string): string {
   if (reason.startsWith("restricted_content:")) {
     return `Restricted content detected (${reason.split(":")[1]}). This is a hard rejection.`;
+  }
+  if (reason.startsWith("approved_niche_relaxed_dr:")) {
+    const category = nicheCategoryLabel(reason.split(":")[1]);
+    return `Passed on the relaxed DR floor for approved niches (${category}). US traffic still had to meet the standard minimum.`;
   }
   return REASON_LABELS[reason] ?? reason;
 }

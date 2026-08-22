@@ -17,6 +17,10 @@ final readonly class QualificationInput
         public ?int $dr = null,
         public ?int $worldwideTraffic = null,
         public ?int $usTraffic = null,
+        /** NicheCategory value from the classifier; null when the AI layer did not run. */
+        public ?string $nicheCategory = null,
+        /** True when the classifier judged the site to cover many unrelated topics. */
+        public bool $isMultiTopic = false,
     ) {
     }
 
