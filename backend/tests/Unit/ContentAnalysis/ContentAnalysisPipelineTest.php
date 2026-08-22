@@ -183,6 +183,73 @@ class ContentAnalysisPipelineTest extends TestCase
         $this->assertTrue($result->isMultiTopic);
     }
 
+    /**
+     * A farm gets no benefit of the doubt from the model clearing the keyword hits
+     * either. Keyword signals for casino/crypto/adult stand on a multi-topic site.
+     */
+    public function test_keyword_signal_stands_on_a_farm_even_when_the_model_says_not_found(): void
+    {
+        $classifier = new class implements ContentClassifier
+        {
+            public function classify(string $domain, CrawlResult $crawl, array $categories, array $suspectedMatches = []): ClassifierResult
+            {
+                return ClassifierResult::ok(
+                    niche: 'General Business',
+                    nicheConfidence: 0.6,
+                    nicheReason: null,
+                    restrictedStatus: ContentStatus::NotFound,
+                    restrictedCategory: null,
+                    restrictedConfidence: 0.9,
+                    restrictedReason: 'Only incidental mentions.',
+                    isMultiTopic: true,
+                    multiTopicReason: 'Spans fashion, travel, IT, finance and crypto.',
+                );
+            }
+        };
+
+        $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
+            new CrawlEvidenceItem('https://farm.example/top-casino-games/', 'sitemap', 'https://farm.example/top-casino-games/'),
+        ]);
+
+        $pipeline = new ContentAnalysisPipeline(new RestrictedContentAnalyzer, $classifier);
+        $result = $pipeline->analyze('farm.example', $crawl, [$this->casino()]);
+
+        $this->assertSame(ContentStatus::Found, $result->status);
+        $this->assertSame('casino', $result->category);
+        $this->assertStringContainsString('multi-topic site', $result->reason);
+    }
+
+    public function test_a_focused_site_with_a_cleared_keyword_hit_still_passes(): void
+    {
+        // The mirror case: the same cleared hit on a focused publisher must NOT be
+        // forced to Found, or Vue "slots" and vaccine "lottery" articles fail again.
+        $classifier = new class implements ContentClassifier
+        {
+            public function classify(string $domain, CrawlResult $crawl, array $categories, array $suspectedMatches = []): ClassifierResult
+            {
+                return ClassifierResult::ok(
+                    niche: 'Web Development',
+                    nicheConfidence: 0.95,
+                    nicheReason: null,
+                    restrictedStatus: ContentStatus::NotFound,
+                    restrictedCategory: null,
+                    restrictedConfidence: 0.95,
+                    restrictedReason: 'A Vue.js slots tutorial, not gambling.',
+                    isMultiTopic: false,
+                );
+            }
+        };
+
+        $crawl = new CrawlResult(CrawlStatus::Completed, 1, [
+            new CrawlEvidenceItem('https://dev.example/using-slots-vue-js/', 'sitemap', 'https://dev.example/using-slots-vue-js/'),
+        ]);
+
+        $pipeline = new ContentAnalysisPipeline(new RestrictedContentAnalyzer, $classifier);
+        $result = $pipeline->analyze('dev.example', $crawl, [$this->casino()]);
+
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+    }
+
     public function test_a_focused_site_keeps_the_confidence_protection(): void
     {
         // The same low confidence on a focused publisher must still be UNCLEAR — this is

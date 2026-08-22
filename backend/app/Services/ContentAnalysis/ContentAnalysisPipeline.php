@@ -113,6 +113,26 @@ final class ContentAnalysisPipeline
             $reason = $ai->restrictedReason ?? 'ai_content_policy_unclear';
         }
 
+        // Last gate for content farms: a farm gets no benefit of the doubt from the
+        // model clearing the keyword hits either. If the rules layer saw casino, crypto
+        // or adult signals and the site is a farm, the signal stands — a site that
+        // publishes whatever it is paid to publish is, by definition, accepting that
+        // content. Focused publishers are untouched by this, which is what keeps
+        // healthline.com and seroundtable.com passing.
+        if ($ai->isMultiTopic && $status !== ContentStatus::Found && $rules->suspectedMatches !== []) {
+            $signal = $rules->suspectedMatches[0];
+            $count = $signal['match_count'] ?? null;
+
+            $status = ContentStatus::Found;
+            $category = $signal['category'];
+            $confidence = max($confidence, 0.7);
+            $reason = sprintf(
+                'restricted signal "%s" on a multi-topic site%s',
+                $signal['term'],
+                $count !== null ? " ({$count} article URLs)" : '',
+            );
+        }
+
         return $this->withMeta(
             new ContentAnalysisResult(
                 status: $status,
