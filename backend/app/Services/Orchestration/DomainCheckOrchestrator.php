@@ -105,8 +105,9 @@ final class DomainCheckOrchestrator
 
         if ($rejectedOnContent) {
             $qualificationInput = new QualificationInput(
-                $contentResult->status,
-                $contentResult->category,
+                contentStatus: $contentResult->status,
+                contentCategory: $contentResult->category,
+                contentReason: $contentResult->reason,
                 nicheCategory: $contentResult->nicheCategory,
                 isMultiTopic: $contentResult->isMultiTopic,
             );
@@ -119,6 +120,7 @@ final class DomainCheckOrchestrator
                 $thresholds,
                 $contentResult->nicheCategory,
                 $contentResult->isMultiTopic,
+                $contentResult->reason,
             );
         }
 
@@ -153,6 +155,7 @@ final class DomainCheckOrchestrator
         QualificationThresholds $thresholds,
         ?string $nicheCategory = null,
         bool $isMultiTopic = false,
+        ?string $contentReason = null,
     ): QualificationInput {
         $drResult = $this->ratingProvider->getDomainRating($domain->normalized_domain);
         $usResult = $this->trafficProvider->getUsTraffic($domain->normalized_domain);
@@ -202,13 +205,14 @@ final class DomainCheckOrchestrator
         ]);
 
         return new QualificationInput(
-            $contentStatus,
-            $category,
-            $dr,
-            $worldwideTraffic,
-            $usTraffic,
-            $nicheCategory,
-            $isMultiTopic,
+            contentStatus: $contentStatus,
+            contentCategory: $category,
+            dr: $dr,
+            worldwideTraffic: $worldwideTraffic,
+            usTraffic: $usTraffic,
+            contentReason: $contentReason,
+            nicheCategory: $nicheCategory,
+            isMultiTopic: $isMultiTopic,
         );
     }
 

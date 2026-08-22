@@ -101,7 +101,32 @@ export const REASON_LABELS: Record<string, string> = {
     "Worldwide traffic could not be retrieved, so the exception could not be evaluated.",
   multi_topic_content_farm:
     "The site publishes across many unrelated subjects, which is the signature of a paid guest-post farm. Rejected on content grounds, so metrics cannot override it.",
+  bot_protected_not_crawlable:
+    "Non-crawlable — bot protected. The site blocked the crawler (Cloudflare, CAPTCHA or similar), so its content could not be read. Not a rejection: review the site manually.",
+  crawl_timed_out:
+    "The site did not respond in time, so its content could not be read. Worth re-running before reviewing manually.",
+  site_unreachable:
+    "The site could not be reached at all — DNS, TLS or server failure. Check the domain is live.",
+  no_readable_content:
+    "The site responded but served no readable content, so the content policy could not be judged.",
 };
+
+/**
+ * Short status label for the reasons that describe *why* a check could not read a site,
+ * as opposed to a qualification outcome. Shown as a badge so a reviewer scanning a queue
+ * can see at a glance that a domain was never actually read.
+ */
+export const CRAWL_STATUS_LABELS: Record<string, string> = {
+  bot_protected_not_crawlable: "Non-crawlable · bot protected",
+  crawl_timed_out: "Non-crawlable · timed out",
+  site_unreachable: "Non-crawlable · unreachable",
+  no_readable_content: "Non-crawlable · no content",
+};
+
+export function crawlStatusLabel(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  return CRAWL_STATUS_LABELS[reason] ?? null;
+}
 
 /** Human-readable names for the fixed niche taxonomy. */
 export const NICHE_CATEGORY_LABELS: Record<string, string> = {

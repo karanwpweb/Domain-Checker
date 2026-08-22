@@ -17,6 +17,12 @@ final readonly class QualificationInput
         public ?int $dr = null,
         public ?int $worldwideTraffic = null,
         public ?int $usTraffic = null,
+        /**
+         * The content layer's own reason string. Carried so an UNCLEAR verdict can say
+         * *why* it could not be decided — "bot protected" and "policy unclear" both used
+         * to collapse into one generic reason, which told a reviewer nothing.
+         */
+        public ?string $contentReason = null,
         /** NicheCategory value from the classifier; null when the AI layer did not run. */
         public ?string $nicheCategory = null,
         /** True when the classifier judged the site to cover many unrelated topics. */

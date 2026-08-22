@@ -1,6 +1,6 @@
 "use client";
 
-import { describeReason, nicheCategoryLabel } from "@/lib/explain";
+import { crawlStatusLabel, describeReason, nicheCategoryLabel } from "@/lib/explain";
 import type { ContentAnalysis, DomainCheck, Metrics, Verdict } from "@/lib/types";
 import { VerdictBadge } from "./VerdictBadge";
 
@@ -91,6 +91,18 @@ export function CheckResult({ check }: { check: DomainCheck }) {
           hint={usHint(check, metrics, content)}
         />
       </div>
+
+      {crawlStatusLabel(check.qualification?.reason) && (
+        <p className="rounded-xl border border-[color-mix(in_srgb,var(--review)_35%,transparent)] bg-[var(--review-bg)] px-3.5 py-2.5 text-sm text-[var(--review)]">
+          <span className="font-semibold uppercase tracking-[0.06em]">
+            {crawlStatusLabel(check.qualification?.reason)}
+          </span>
+          <span className="mt-1 block text-[var(--ink-soft)]">
+            The crawler never read this site, so no content judgement was possible. Metrics
+            below were still fetched.
+          </span>
+        </p>
+      )}
 
       {content?.is_multi_topic && (
         <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface-2)]/50 px-3.5 py-2.5 text-sm text-[var(--ink-soft)]">

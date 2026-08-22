@@ -6,6 +6,7 @@ use App\Services\Crawler\CrawlStatus;
 use App\Services\Crawler\DomainCrawler;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class DomainCrawlerTest extends TestCase
@@ -37,6 +38,39 @@ class DomainCrawlerTest extends TestCase
         $this->assertContains('homepage', $pageTypes);
         $this->assertContains('write_for_us', $pageTypes);
         $this->assertStringContainsString('guest posts', collect($result->evidence)->firstWhere('pageType', 'write_for_us')->excerpt);
+    }
+
+    /**
+     * @return array<string, array{int, string}>
+     */
+    public static function botProtectionResponses(): array
+    {
+        return [
+            'cloudflare interstitial' => [503, '<html><body>Checking your browser before accessing…</body></html>'],
+            'cloudflare just a moment' => [503, '<html><title>Just a moment...</title></html>'],
+            'plain 403 refusal' => [403, '<html><body>Forbidden</body></html>'],
+            'rate limited' => [429, '<html><body>Too many requests</body></html>'],
+            'captcha wall' => [200, '<html><body>Please complete the CAPTCHA to continue</body></html>'],
+            'datadome' => [200, '<html><body>datadome bot detection</body></html>'],
+            'imperva' => [200, '<html><body>Request unsuccessful. Incident ID: 1234</body></html>'],
+        ];
+    }
+
+    #[DataProvider('botProtectionResponses')]
+    public function test_recognises_common_bot_protection_as_blocked(int $status, string $body): void
+    {
+        Http::fake(['https://example.com/' => Http::response($body, $status)]);
+
+        $this->assertSame(CrawlStatus::Blocked, $this->crawler()->crawl('example.com')->status);
+    }
+
+    public function test_a_plain_503_outage_is_an_error_not_bot_protection(): void
+    {
+        // Distinguishing these matters: bot-protected sites may be perfectly good and
+        // just need a manual look, whereas an outage is a broken site.
+        Http::fake(['https://example.com/' => Http::response('<html><body>Service Unavailable</body></html>', 503)]);
+
+        $this->assertSame(CrawlStatus::Error, $this->crawler()->crawl('example.com')->status);
     }
 
     public function test_detects_a_cloudflare_style_challenge_as_blocked(): void

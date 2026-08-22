@@ -182,6 +182,36 @@ class QualificationEngineTest extends TestCase
                 'restricted_content:casino',
             ],
 
+            // --- Why a check could not be decided (reviewers need the specific obstacle) ---
+            'bot-protected site -> REVIEW named as non-crawlable, not generic' => [
+                new QualificationInput(ContentStatus::Unclear, dr: 92, usTraffic: 4_000_000,
+                    contentReason: 'crawl_blocked'),
+                new QualificationThresholds,
+                Verdict::Review,
+                'bot_protected_not_crawlable',
+            ],
+            'timed-out crawl -> REVIEW, distinguishable so it can be retried' => [
+                new QualificationInput(ContentStatus::Unclear, dr: 70, usTraffic: 5_000,
+                    contentReason: 'crawl_timeout'),
+                new QualificationThresholds,
+                Verdict::Review,
+                'crawl_timed_out',
+            ],
+            'unreachable site -> REVIEW, named as a connection failure' => [
+                new QualificationInput(ContentStatus::Unclear, dr: 60, usTraffic: 5_000,
+                    contentReason: 'crawl_error'),
+                new QualificationThresholds,
+                Verdict::Review,
+                'site_unreachable',
+            ],
+            'genuinely ambiguous content still reports the generic reason' => [
+                new QualificationInput(ContentStatus::Unclear, dr: 60, usTraffic: 5_000,
+                    contentReason: 'ai_content_policy_unclear'),
+                new QualificationThresholds,
+                Verdict::Review,
+                'content_policy_unclear',
+            ],
+
             // --- Multi-topic content farms (fix #5) ---
             'multi-topic site -> FAIL regardless of strong metrics' => [
                 new QualificationInput(ContentStatus::NotFound, dr: 80, worldwideTraffic: 500_000, usTraffic: 200_000,

@@ -69,7 +69,7 @@ final class QualificationEngine
         }
 
         if ($input->contentStatus === ContentStatus::Unclear) {
-            return $this->review('content_policy_unclear', $input, $thresholds);
+            return $this->review($this->unclearReason($input), $input, $thresholds);
         }
 
         if ($input->dr >= $thresholds->drMin && $input->usTraffic >= $thresholds->usTrafficMin) {
@@ -134,6 +134,22 @@ final class QualificationEngine
             usShare: $usShare,
             thresholdsUsed: $thresholds->toArray(),
         );
+    }
+
+    /**
+     * Names the specific obstacle behind an UNCLEAR verdict. A reviewer looking at a
+     * queue needs to know whether a domain is bot-protected (likely fine, just needs a
+     * manual look), timed out (worth retrying), or genuinely ambiguous in its content.
+     */
+    private function unclearReason(QualificationInput $input): string
+    {
+        return match (true) {
+            str_starts_with((string) $input->contentReason, 'crawl_blocked') => 'bot_protected_not_crawlable',
+            str_starts_with((string) $input->contentReason, 'crawl_timeout') => 'crawl_timed_out',
+            str_starts_with((string) $input->contentReason, 'crawl_error') => 'site_unreachable',
+            str_starts_with((string) $input->contentReason, 'no_content_retrieved') => 'no_readable_content',
+            default => 'content_policy_unclear',
+        };
     }
 
     private function review(string $reason, QualificationInput $input, QualificationThresholds $thresholds): QualificationResult

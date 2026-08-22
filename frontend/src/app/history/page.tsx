@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { RequireAuth } from "@/components/RequireAuth";
 import { VerdictBadge } from "@/components/VerdictBadge";
+import { crawlStatusLabel } from "@/lib/explain";
 import {
   Alert,
   EmptyState,
@@ -191,7 +192,14 @@ function History() {
                       </td>
                       <td className="px-4 py-3.5">
                         {check.qualification ? (
-                          <VerdictBadge verdict={check.qualification.automated_status} />
+                          <span className="flex flex-col items-start gap-1">
+                            <VerdictBadge verdict={check.qualification.automated_status} />
+                            {crawlStatusLabel(check.qualification.reason) && (
+                              <span className="text-[11px] font-medium text-[var(--review)]">
+                                {crawlStatusLabel(check.qualification.reason)}
+                              </span>
+                            )}
+                          </span>
                         ) : (
                           <span className="text-xs text-[var(--ink-faint)]">{check.status}</span>
                         )}

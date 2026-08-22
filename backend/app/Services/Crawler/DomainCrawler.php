@@ -171,18 +171,53 @@ final class DomainCrawler
         }
     }
 
+    /**
+     * Distinguishes bot protection from an ordinary error, because the two mean very
+     * different things to a reviewer: a protected site may be perfectly good and simply
+     * needs a manual look, whereas a 500 is a broken site.
+     *
+     * 401/402 are deliberately excluded — those are paywalls/auth, not bot walls.
+     */
     private function looksBlocked(int $status, string $body): bool
     {
-        if ($status === 403 || $status === 503) {
-            $needle = strtolower($body);
-
-            return str_contains($needle, 'checking your browser')
-                || str_contains($needle, 'cf-browser-verification')
-                || str_contains($needle, 'just a moment')
-                || str_contains($needle, 'captcha')
-                || $status === 403;
+        // 429 rate limiting and 403 refusal are bot walls on their own.
+        if (in_array($status, [403, 429], true)) {
+            return true;
         }
 
+        $needle = strtolower(mb_substr($body, 0, 4000));
+
+        $challengeMarkers = [
+            'checking your browser',          // Cloudflare interstitial
+            'cf-browser-verification',
+            'cf-challenge',
+            'just a moment',                  // Cloudflare "Just a moment..."
+            'attention required',             // Cloudflare block page
+            'enable javascript and cookies',
+            'captcha',
+            'recaptcha',
+            'hcaptcha',
+            'are you a robot',
+            'are you a human',
+            'access denied',
+            'request unsuccessful',           // Incapsula/Imperva
+            'incident id',                    // Imperva block page
+            'perimeterx',
+            'px-captcha',
+            'datadome',
+            'akamai',                         // Akamai reference error page
+            'reference #',                    // Akamai "Reference #18.x" block
+            'bot detection',
+            'ddos protection',
+        ];
+
+        foreach ($challengeMarkers as $marker) {
+            if (str_contains($needle, $marker)) {
+                return true;
+            }
+        }
+
+        // A 503 without a challenge marker is more likely a genuine outage.
         return false;
     }
 
