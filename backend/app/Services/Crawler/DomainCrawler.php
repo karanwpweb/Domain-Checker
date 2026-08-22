@@ -19,7 +19,7 @@ use Throwable;
  */
 final class DomainCrawler
 {
-    /** Sitemap URL text is scanned by the keyword layer at no HTTP cost — see fetchSitemapUrls(). */
+    /** Sitemap URL text is scanned by the keyword layer at no HTTP cost — see discoverSitemapUrls(). */
     private const MAX_SITEMAP_URLS = 25000;
 
     /**
@@ -293,13 +293,38 @@ final class DomainCrawler
             $candidates[] = $baseUrl.$path;
         }
 
-        foreach (array_unique($candidates) as $candidate) {
+        $candidates = array_values(array_filter(
+            array_unique($candidates),
             // .rss/.xsl siblings are declared alongside real sitemaps; skip the noise.
-            if (str_ends_with($candidate, '.rss') || str_ends_with($candidate, '.xsl')) {
+            fn (string $c) => ! str_ends_with($c, '.rss') && ! str_ends_with($c, '.xsl'),
+        ));
+
+        if ($candidates === []) {
+            return [];
+        }
+
+        // Probe every candidate concurrently. Sequential probing cost up to five full
+        // request timeouts before finding the sitemap, which was most of a 66-116s
+        // crawl; pooled, it costs one. Priority order is still honoured when reading
+        // the results, so a robots.txt-declared sitemap still wins over a guessed path.
+        $responses = Http::pool(fn (Pool $pool) => array_map(
+            fn (string $url) => $pool->as($url)
+                ->withUserAgent($this->userAgent)
+                ->timeout($this->timeoutSeconds)
+                ->get($url),
+            $candidates,
+        ));
+
+        foreach ($candidates as $candidate) {
+            $response = $responses[$candidate] ?? null;
+
+            if (! $response instanceof Response
+                || $response->status() >= 400
+                || ! $this->looksLikeXml($response->body())) {
                 continue;
             }
 
-            $urls = $this->fetchSitemapUrls($candidate);
+            $urls = $this->parseSitemapBody($response->body());
             if ($urls !== []) {
                 return $urls;
             }
@@ -363,24 +388,16 @@ final class DomainCrawler
             || str_contains($head, '<sitemapindex');
     }
 
-    private function fetchSitemapUrls(string $sitemapUrl, bool $followIndex = true): array
+    /**
+     * Parses one sitemap body: a <sitemapindex> fans out to its children concurrently,
+     * a <urlset> yields its own <loc> values.
+     *
+     * @return string[]
+     */
+    private function parseSitemapBody(string $body): array
     {
-        $response = $this->fetch($sitemapUrl);
-
-        if ($response === null || $response['timedOut'] || $response['status'] >= 400) {
-            return [];
-        }
-
-        // A redirect to an HTML page is the trap that hid ccr-mag.com's casino articles:
-        // the fetch succeeds, the parse fails, and an empty result is indistinguishable
-        // from "this site has no sitemap". Reject non-XML up front so the caller keeps
-        // trying other candidates.
-        if (! $this->looksLikeXml($response['body'])) {
-            return [];
-        }
-
         try {
-            $xml = @simplexml_load_string($response['body'], 'SimpleXMLElement', LIBXML_NOCDATA);
+            $xml = @simplexml_load_string($body, 'SimpleXMLElement', LIBXML_NOCDATA);
             if ($xml === false) {
                 return [];
             }
@@ -388,7 +405,7 @@ final class DomainCrawler
             // <sitemapindex> — fetch the child sitemaps concurrently. A large publisher
             // splits into dozens of them (ccr-mag.com: 43), so doing this sequentially
             // would dominate the crawl.
-            if (isset($xml->sitemap) && $followIndex) {
+            if (isset($xml->sitemap)) {
                 $childUrls = [];
                 foreach ($xml->sitemap as $child) {
                     $childUrl = trim((string) $child->loc);
