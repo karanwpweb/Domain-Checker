@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\ContentAnalysis\NicheCategory;
 use App\Services\Qualification\QualificationThresholds;
 use App\Services\Qualification\Verdict;
 use App\Services\Settings\ApiCredentialsService;
 use App\Services\Settings\SettingsRepository;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class SettingsController extends Controller
 {
@@ -42,6 +44,14 @@ class SettingsController extends Controller
             'qualification_thresholds.exception_worldwide_min' => ['required', 'integer', 'min:0'],
             'qualification_thresholds.exception_us_share_min' => ['required', 'numeric', 'min:0', 'max:1'],
             'qualification_thresholds.exception_result' => ['required', 'in:pass,review,fail'],
+            // Niche rules are optional in the payload so older clients keep working —
+            // absent keys fall back to the stored value, never to the constructor
+            // default, or saving the DR field would silently reset them.
+            'qualification_thresholds.approved_niche_enabled' => ['sometimes', 'boolean'],
+            'qualification_thresholds.approved_niche_categories' => ['sometimes', 'array'],
+            'qualification_thresholds.approved_niche_categories.*' => ['string', Rule::in(NicheCategory::values())],
+            'qualification_thresholds.approved_niche_dr_min' => ['sometimes', 'integer', 'min:0', 'max:100'],
+            'qualification_thresholds.reject_multi_topic' => ['sometimes', 'boolean'],
             'restricted_categories' => ['sometimes', 'array'],
             'restricted_categories.*.id' => ['required', 'integer', 'exists:restricted_categories,id'],
             'restricted_categories.*.enabled' => ['required', 'boolean'],
@@ -53,6 +63,7 @@ class SettingsController extends Controller
         ]);
 
         $thresholds = $validated['qualification_thresholds'];
+        $current = $this->settings->qualificationThresholds();
 
         $this->settings->saveQualificationThresholds(
             new QualificationThresholds(
@@ -62,6 +73,10 @@ class SettingsController extends Controller
                 exceptionWorldwideMin: (int) $thresholds['exception_worldwide_min'],
                 exceptionUsShareMin: (float) $thresholds['exception_us_share_min'],
                 exceptionResult: Verdict::from($thresholds['exception_result']),
+                approvedNicheEnabled: (bool) ($thresholds['approved_niche_enabled'] ?? $current->approvedNicheEnabled),
+                approvedNicheCategories: $thresholds['approved_niche_categories'] ?? $current->approvedNicheCategories,
+                approvedNicheDrMin: (int) ($thresholds['approved_niche_dr_min'] ?? $current->approvedNicheDrMin),
+                rejectMultiTopic: (bool) ($thresholds['reject_multi_topic'] ?? $current->rejectMultiTopic),
             ),
             $request->user()?->id,
         );
@@ -100,6 +115,12 @@ class SettingsController extends Controller
     {
         return [
             'qualification_thresholds' => $this->settings->qualificationThresholds()->toArray(),
+            // The full taxonomy, so the UI can offer the approved-niche picker without
+            // hardcoding a list that would drift from the enum.
+            'niche_categories' => array_map(
+                fn (NicheCategory $c) => ['value' => $c->value, 'label' => $c->label()],
+                NicheCategory::cases(),
+            ),
             'restricted_categories' => $this->settings->restrictedCategories()
                 ->map(fn ($category) => [
                     'id' => $category->id,

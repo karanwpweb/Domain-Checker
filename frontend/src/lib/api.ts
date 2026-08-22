@@ -116,7 +116,9 @@ export const api = {
     return request<{ data: AppSettings }>("/settings");
   },
 
-  async updateSettings(settings: AppSettings & {
+  // api_credentials is asymmetric: reads return masked statuses, writes send raw keys.
+  // Omit the read shape so the write shape is not intersected against it.
+  async updateSettings(settings: Omit<AppSettings, "api_credentials"> & {
     api_credentials?: {
       ahrefs_api_key?: string | null;
       semrush_api_key?: string | null;

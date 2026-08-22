@@ -327,6 +327,94 @@ function SettingsForm() {
         </div>
       </section>
 
+      <section className={`${panelClass} space-y-5 p-5 sm:p-6`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">Approved niches</h2>
+            <p className="mt-1 text-sm text-[var(--ink-soft)]">
+              Domains in these categories qualify at a lower DR floor. The US-traffic
+              minimum above still applies — only the DR bar moves.
+            </p>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={thresholds.approved_niche_enabled}
+              onChange={(e) => updateThreshold("approved_niche_enabled", e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            Enabled
+          </label>
+        </div>
+
+        <label className="block max-w-xs space-y-1.5 text-sm">
+          <span className="font-medium">DR floor for approved niches</span>
+          <input
+            type="number"
+            min={0}
+            max={100}
+            required
+            disabled={!thresholds.approved_niche_enabled}
+            value={thresholds.approved_niche_dr_min}
+            onChange={(e) => updateThreshold("approved_niche_dr_min", Number(e.target.value))}
+            className={monoFieldClass}
+          />
+          <span className="block text-xs text-[var(--ink-faint)]">
+            Set to 0 to ignore DR entirely for these categories.
+          </span>
+        </label>
+
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Categories that qualify</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(settings.niche_categories ?? []).map((option) => {
+              const checked = thresholds.approved_niche_categories.includes(option.value);
+              return (
+                <label
+                  key={option.value}
+                  className="flex items-center gap-2.5 rounded-lg border border-[var(--rule)] px-3 py-2 text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={!thresholds.approved_niche_enabled}
+                    onChange={(e) =>
+                      updateThreshold(
+                        "approved_niche_categories",
+                        e.target.checked
+                          ? [...thresholds.approved_niche_categories, option.value]
+                          : thresholds.approved_niche_categories.filter(
+                              (v) => v !== option.value,
+                            ),
+                      )
+                    }
+                    className="h-4 w-4 accent-[var(--accent)]"
+                  />
+                  {option.label}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        <label className="flex items-start gap-2.5 border-t border-[var(--rule)] pt-4 text-sm">
+          <input
+            type="checkbox"
+            checked={thresholds.reject_multi_topic}
+            onChange={(e) => updateThreshold("reject_multi_topic", e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+          />
+          <span>
+            <span className="font-medium">Reject multi-topic sites</span>
+            <span className="block text-xs text-[var(--ink-faint)]">
+              Fails domains publishing across unrelated industries — the signature of a
+              paid guest-post farm. Checked before any metric, so DR and traffic cannot
+              override it.
+            </span>
+          </span>
+        </label>
+      </section>
+
       <section className={`${panelClass} space-y-4 p-5 sm:p-6`}>
         <div>
           <h2 className="text-base font-semibold">Restricted content categories</h2>

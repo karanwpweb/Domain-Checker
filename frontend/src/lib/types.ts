@@ -107,6 +107,17 @@ export interface QualificationThresholds {
   exception_worldwide_min: number;
   exception_us_share_min: number;
   exception_result: "pass" | "review" | "fail";
+  /** Approved niches pass at a lower DR floor; 0 means DR is ignored for them. */
+  approved_niche_enabled: boolean;
+  approved_niche_categories: string[];
+  approved_niche_dr_min: number;
+  /** Reject sites publishing across unrelated industries (guest-post farms). */
+  reject_multi_topic: boolean;
+}
+
+export interface NicheCategoryOption {
+  value: string;
+  label: string;
 }
 
 export interface RestrictedCategorySetting {
@@ -134,6 +145,7 @@ export interface ApiCreditsResult {
 
 export interface AppSettings {
   qualification_thresholds: QualificationThresholds;
+  niche_categories?: NicheCategoryOption[];
   restricted_categories: RestrictedCategorySetting[];
   api_credentials?: {
     ahrefs: ApiCredentialStatus;
