@@ -128,6 +128,60 @@ export function crawlStatusLabel(reason: string | null | undefined): string | nu
   return CRAWL_STATUS_LABELS[reason] ?? null;
 }
 
+/**
+ * Why the niche/content classifier could not run. These are operational faults the
+ * team can act on — a billing problem in particular is invisible if it is reported
+ * as a bare "Unavailable".
+ */
+export const CLASSIFIER_ERROR_LABELS: Record<string, string> = {
+  anthropic_insufficient_credits:
+    "Claude API credit exhausted — add credit to the Anthropic account to restore niche detection.",
+  anthropic_rate_limited:
+    "Claude API rate limit reached — this resolves on its own; re-run the check shortly.",
+  anthropic_overloaded:
+    "Claude API temporarily overloaded — re-run the check shortly.",
+  anthropic_unauthorized:
+    "Claude API key rejected — check the key in Settings.",
+  anthropic_api_key_not_configured:
+    "No Claude API key configured — add one in Settings to enable niche detection.",
+  anthropic_unavailable: "Claude API could not be reached.",
+  anthropic_request_failed: "The request to the Claude API failed.",
+  anthropic_unparsable_response: "The Claude API returned an unreadable response.",
+  no_evidence_to_classify: "The crawler retrieved no content to classify.",
+};
+
+/** Short form for tables, where the full sentence will not fit. */
+export const CLASSIFIER_ERROR_SHORT: Record<string, string> = {
+  anthropic_insufficient_credits: "Claude credit exhausted",
+  anthropic_rate_limited: "Claude rate limited",
+  anthropic_overloaded: "Claude overloaded",
+  anthropic_unauthorized: "Claude key rejected",
+  anthropic_api_key_not_configured: "No Claude key",
+  anthropic_unavailable: "Claude unreachable",
+  anthropic_request_failed: "Claude request failed",
+  anthropic_unparsable_response: "Claude response unreadable",
+  no_evidence_to_classify: "No content to classify",
+};
+
+export function classifierErrorLabel(error: string | null | undefined): string | null {
+  if (!error) return null;
+  return CLASSIFIER_ERROR_LABELS[error] ?? error;
+}
+
+export function classifierErrorShort(error: string | null | undefined): string | null {
+  if (!error) return null;
+  return CLASSIFIER_ERROR_SHORT[error] ?? "Niche unavailable";
+}
+
+/** True for faults an operator must fix, as opposed to transient ones. */
+export function classifierErrorNeedsAction(error: string | null | undefined): boolean {
+  return (
+    error === "anthropic_insufficient_credits" ||
+    error === "anthropic_unauthorized" ||
+    error === "anthropic_api_key_not_configured"
+  );
+}
+
 /** Human-readable names for the fixed niche taxonomy. */
 export const NICHE_CATEGORY_LABELS: Record<string, string> = {
   software_development: "Software Development",

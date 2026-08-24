@@ -9,6 +9,7 @@ use App\Services\Crawler\CrawlResult;
 use App\Services\Crawler\CrawlStatus;
 use App\Services\Qualification\ContentStatus;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AnthropicContentClassifierTest extends TestCase
@@ -73,5 +74,73 @@ class AnthropicContentClassifierTest extends TestCase
 
         $this->assertFalse($result->success);
         $this->assertSame('anthropic_unauthorized', $result->errorReason);
+    }
+
+    /**
+     * Billing and rate limiting must stay distinguishable: one needs credit added to the
+     * account, the other resolves on its own. Anthropic reports a credit problem on a 400
+     * *and* sometimes alongside a 429, so the message is read before the status code.
+     *
+     * @return array<string, array{int, string, string}>
+     */
+    public static function limitFailures(): array
+    {
+        return [
+            'credit balance too low, 400' => [
+                400,
+                'Your credit balance is too low to access the Anthropic API.',
+                'anthropic_insufficient_credits',
+            ],
+            'credit problem surfaced as 429' => [
+                429,
+                'Your credit balance is too low to access the Anthropic API.',
+                'anthropic_insufficient_credits',
+            ],
+            'billing wording' => [
+                400,
+                'Billing is not configured for this organization.',
+                'anthropic_insufficient_credits',
+            ],
+            'monthly quota wording' => [
+                429,
+                'You have exceeded your monthly quota.',
+                'anthropic_insufficient_credits',
+            ],
+            'genuine rate limit' => [
+                429,
+                'Number of requests has exceeded your rate limit.',
+                'anthropic_rate_limited',
+            ],
+            'overloaded' => [
+                529,
+                'Overloaded',
+                'anthropic_overloaded',
+            ],
+            'other server failure' => [
+                500,
+                'Internal server error',
+                'anthropic_unavailable',
+            ],
+        ];
+    }
+
+    #[DataProvider('limitFailures')]
+    public function test_limit_and_billing_failures_are_reported_distinctly(
+        int $status,
+        string $message,
+        string $expected,
+    ): void {
+        Http::fake([
+            'api.anthropic.com/*' => Http::response(
+                ['error' => ['type' => 'invalid_request_error', 'message' => $message]],
+                $status,
+            ),
+        ]);
+
+        $result = (new AnthropicContentClassifier(apiKey: 'test-key'))
+            ->classify('example.com', $this->crawl(), []);
+
+        $this->assertFalse($result->success);
+        $this->assertSame($expected, $result->errorReason);
     }
 }

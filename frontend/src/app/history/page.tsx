@@ -5,7 +5,12 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { RequireAuth } from "@/components/RequireAuth";
 import { VerdictBadge } from "@/components/VerdictBadge";
-import { crawlStatusLabel } from "@/lib/explain";
+import {
+  classifierErrorLabel,
+  classifierErrorNeedsAction,
+  classifierErrorShort,
+  crawlStatusLabel,
+} from "@/lib/explain";
 import {
   Alert,
   EmptyState,
@@ -206,7 +211,26 @@ function History() {
                       </td>
                       <td className="px-4 py-3.5 text-[var(--ink-soft)]">
                         {check.content_analysis?.niche ??
-                          (check.content_analysis?.classifier_error ? "Unavailable" : "—")}
+                          (check.content_analysis?.classifier_error ? (
+                            <span
+                              className={
+                                classifierErrorNeedsAction(
+                                  check.content_analysis.classifier_error,
+                                )
+                                  ? "text-xs font-medium text-[var(--fail)]"
+                                  : "text-xs text-[var(--ink-faint)]"
+                              }
+                              title={
+                                classifierErrorLabel(
+                                  check.content_analysis.classifier_error,
+                                ) ?? undefined
+                              }
+                            >
+                              {classifierErrorShort(check.content_analysis.classifier_error)}
+                            </span>
+                          ) : (
+                            "—"
+                          ))}
                       </td>
                       <td className="px-4 py-3.5 text-right tabular-nums">
                         {check.metrics?.dr ?? "—"}

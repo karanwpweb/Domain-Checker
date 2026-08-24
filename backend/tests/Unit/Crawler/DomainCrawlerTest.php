@@ -245,6 +245,63 @@ class DomainCrawlerTest extends TestCase
         );
     }
 
+    /**
+     * Regression: smittenkitchen.com's robots.txt publishes "Sitemap: http:///sitemap.xml"
+     * — an empty host. Passing that to the HTTP client threw a MalformedUriException that
+     * failed the whole domain check, so the domain got no verdict at all. Malformed
+     * candidates are skipped and the valid one in the same file is used.
+     */
+    public function test_a_malformed_sitemap_url_in_robots_does_not_fail_the_check(): void
+    {
+        Http::fake([
+            'https://example.com/' => Http::response('<html><body>A recipe blog.</body></html>', 200),
+            'https://example.com/robots.txt' => Http::response(
+                "User-agent: *\n"
+                ."Sitemap: http:///sitemap.xml\n"          // malformed: no host
+                ."Sitemap: not-even-a-url\n"
+                ."Sitemap: https://example.com/sitemap.xml\n",
+                200,
+            ),
+            'https://example.com/sitemap.xml' => Http::response(
+                '<?xml version="1.0"?><urlset><url><loc>https://example.com/recipes/</loc></url></urlset>', 200,
+            ),
+        ]);
+
+        $result = $this->crawler(slugs: [])->crawl('example.com');
+
+        $this->assertSame(CrawlStatus::Completed, $result->status);
+        $this->assertContains(
+            'https://example.com/recipes/',
+            array_map(fn ($e) => $e->url, $result->evidence),
+            'the valid sitemap in the same robots.txt must still be read',
+        );
+    }
+
+    public function test_a_malformed_child_sitemap_url_is_skipped(): void
+    {
+        Http::fake([
+            'https://example.com/' => Http::response('<html><body>Blog.</body></html>', 200),
+            'https://example.com/robots.txt' => Http::response('', 404),
+            'https://example.com/sitemap_index.xml' => Http::response(
+                '<?xml version="1.0"?><sitemapindex>'
+                .'<sitemap><loc>http:///broken.xml</loc></sitemap>'
+                .'<sitemap><loc>https://example.com/post-sitemap1.xml</loc></sitemap>'
+                .'</sitemapindex>', 200,
+            ),
+            'https://example.com/post-sitemap1.xml' => Http::response(
+                '<?xml version="1.0"?><urlset><url><loc>https://example.com/good-post/</loc></url></urlset>', 200,
+            ),
+        ]);
+
+        $result = $this->crawler(slugs: [])->crawl('example.com');
+
+        $this->assertSame(CrawlStatus::Completed, $result->status);
+        $this->assertContains(
+            'https://example.com/good-post/',
+            array_map(fn ($e) => $e->url, $result->evidence),
+        );
+    }
+
     public function test_follows_many_child_sitemaps_not_just_the_first_few(): void
     {
         // ccr-mag.com splits into 43 child sitemaps; reading only the first handful

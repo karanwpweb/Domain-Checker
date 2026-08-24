@@ -1,6 +1,13 @@
 "use client";
 
-import { crawlStatusLabel, describeReason, nicheCategoryLabel } from "@/lib/explain";
+import {
+  classifierErrorLabel,
+  classifierErrorNeedsAction,
+  classifierErrorShort,
+  crawlStatusLabel,
+  describeReason,
+  nicheCategoryLabel,
+} from "@/lib/explain";
 import type { ContentAnalysis, DomainCheck, Metrics, Verdict } from "@/lib/types";
 import { VerdictBadge } from "./VerdictBadge";
 
@@ -67,7 +74,7 @@ export function CheckResult({ check }: { check: DomainCheck }) {
           value={content?.niche ?? "—"}
           hint={
             content?.classifier_error
-              ? "Could not classify"
+              ? (classifierErrorShort(content.classifier_error) ?? undefined)
               : [nicheCategoryLabel(content?.niche_category ?? null), content?.niche_reason]
                   .filter(Boolean)
                   .join(" · ") || undefined
@@ -91,6 +98,27 @@ export function CheckResult({ check }: { check: DomainCheck }) {
           hint={usHint(check, metrics, content)}
         />
       </div>
+
+      {content?.classifier_error && (
+        <p
+          className={`rounded-xl border px-3.5 py-2.5 text-sm ${
+            classifierErrorNeedsAction(content.classifier_error)
+              ? "border-[color-mix(in_srgb,var(--fail)_35%,transparent)] bg-[var(--fail-bg)] text-[var(--fail)]"
+              : "border-[var(--rule)] bg-[var(--surface-2)]/50 text-[var(--ink-soft)]"
+          }`}
+        >
+          <span className="font-semibold">
+            {classifierErrorNeedsAction(content.classifier_error)
+              ? "Action needed · "
+              : "Niche unavailable · "}
+          </span>
+          {classifierErrorLabel(content.classifier_error)}
+          <span className="mt-1 block text-[var(--ink-soft)]">
+            The verdict below used the keyword rules only — no AI second opinion was
+            applied.
+          </span>
+        </p>
+      )}
 
       {crawlStatusLabel(check.qualification?.reason) && (
         <p className="rounded-xl border border-[color-mix(in_srgb,var(--review)_35%,transparent)] bg-[var(--review-bg)] px-3.5 py-2.5 text-sm text-[var(--review)]">

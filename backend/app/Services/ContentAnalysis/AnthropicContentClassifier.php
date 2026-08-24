@@ -86,14 +86,26 @@ final class AnthropicContentClassifier implements ContentClassifier
             return ClassifierResult::failed('anthropic_unauthorized');
         }
 
-        if ($response->status() === 429) {
-            return ClassifierResult::failed('anthropic_rate_limited');
-        }
-
+        // Billing and rate limiting both surface as 4xx and must not be conflated: one
+        // needs money added to the account, the other just needs a retry. Anthropic can
+        // report a credit problem on a 400 *or* a 429, so the message is checked before
+        // the status code is trusted.
         if ($response->failed()) {
-            $type = (string) ($response->json('error.type') ?? '');
-            if ($type === 'invalid_request_error' && str_contains((string) $response->json('error.message'), 'credit')) {
+            $message = mb_strtolower((string) $response->json('error.message'));
+
+            if (str_contains($message, 'credit balance')
+                || str_contains($message, 'credit')
+                || str_contains($message, 'billing')
+                || str_contains($message, 'quota')) {
                 return ClassifierResult::failed('anthropic_insufficient_credits');
+            }
+
+            if ($response->status() === 429) {
+                return ClassifierResult::failed('anthropic_rate_limited');
+            }
+
+            if (str_contains($message, 'overloaded') || $response->status() === 529) {
+                return ClassifierResult::failed('anthropic_overloaded');
             }
 
             return ClassifierResult::failed('anthropic_unavailable');

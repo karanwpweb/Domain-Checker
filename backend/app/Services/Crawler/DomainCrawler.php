@@ -299,6 +299,13 @@ final class DomainCrawler
             fn (string $c) => ! str_ends_with($c, '.rss') && ! str_ends_with($c, '.xsl'),
         ));
 
+        // robots.txt is site-authored and can contain junk. smittenkitchen.com publishes
+        // "Sitemap: http:///sitemap.xml" — an empty host — which Guzzle rejects with a
+        // MalformedUriException, and that exception failed the entire domain check rather
+        // than one candidate. Anything not a well-formed absolute http(s) URL is dropped
+        // here; the same file also lists valid sitemaps, so the check recovers.
+        $candidates = array_values(array_filter($candidates, $this->isFetchableUrl(...)));
+
         if ($candidates === []) {
             return [];
         }
@@ -307,13 +314,19 @@ final class DomainCrawler
         // request timeouts before finding the sitemap, which was most of a 66-116s
         // crawl; pooled, it costs one. Priority order is still honoured when reading
         // the results, so a robots.txt-declared sitemap still wins over a guessed path.
-        $responses = Http::pool(fn (Pool $pool) => array_map(
-            fn (string $url) => $pool->as($url)
-                ->withUserAgent($this->userAgent)
-                ->timeout($this->timeoutSeconds)
-                ->get($url),
-            $candidates,
-        ));
+        // Belt and braces: a sitemap is an optimisation, never worth failing a whole
+        // domain check over, so any transport-level surprise degrades to "no sitemap".
+        try {
+            $responses = Http::pool(fn (Pool $pool) => array_map(
+                fn (string $url) => $pool->as($url)
+                    ->withUserAgent($this->userAgent)
+                    ->timeout($this->timeoutSeconds)
+                    ->get($url),
+                $candidates,
+            ));
+        } catch (Throwable) {
+            return [];
+        }
 
         foreach ($candidates as $candidate) {
             $response = $responses[$candidate] ?? null;
@@ -341,13 +354,17 @@ final class DomainCrawler
      */
     private function fetchChildSitemaps(array $childUrls): array
     {
-        $responses = Http::pool(fn (Pool $pool) => array_map(
-            fn (string $url) => $pool->as($url)
-                ->withUserAgent($this->userAgent)
-                ->timeout($this->timeoutSeconds)
-                ->get($url),
-            $childUrls,
-        ));
+        try {
+            $responses = Http::pool(fn (Pool $pool) => array_map(
+                fn (string $url) => $pool->as($url)
+                    ->withUserAgent($this->userAgent)
+                    ->timeout($this->timeoutSeconds)
+                    ->get($url),
+                $childUrls,
+            ));
+        } catch (Throwable) {
+            return [];
+        }
 
         $urls = [];
 
@@ -377,6 +394,23 @@ final class DomainCrawler
         }
 
         return $urls;
+    }
+
+    /**
+     * True only for an absolute http(s) URL with a real host. Guards the HTTP client
+     * against site-authored junk in robots.txt and in <loc> elements.
+     */
+    private function isFetchableUrl(string $url): bool
+    {
+        $url = trim($url);
+
+        if ($url === '' || ! preg_match('#^https?://#i', $url)) {
+            return false;
+        }
+
+        $host = parse_url($url, PHP_URL_HOST);
+
+        return is_string($host) && $host !== '' && str_contains($host, '.');
     }
 
     private function looksLikeXml(string $body): bool
@@ -409,7 +443,7 @@ final class DomainCrawler
                 $childUrls = [];
                 foreach ($xml->sitemap as $child) {
                     $childUrl = trim((string) $child->loc);
-                    if ($childUrl !== '') {
+                    if ($this->isFetchableUrl($childUrl)) {
                         $childUrls[] = $childUrl;
                     }
                     if (count($childUrls) >= self::MAX_CHILD_SITEMAPS) {
