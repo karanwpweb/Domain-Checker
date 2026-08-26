@@ -120,6 +120,23 @@ export interface NicheCategoryOption {
   label: string;
 }
 
+export type TermType = "keyword" | "phrase" | "url_pattern" | "exclusion";
+
+export interface RestrictedTerm {
+  id: number;
+  term: string;
+  type: TermType;
+}
+
+/** A restricted category with its editable match terms. */
+export interface ManagedRestrictedCategory {
+  id: number;
+  slug: string;
+  label: string;
+  enabled: boolean;
+  terms: RestrictedTerm[];
+}
+
 export interface RestrictedCategorySetting {
   id: number;
   slug: string;

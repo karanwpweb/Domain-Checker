@@ -20,14 +20,14 @@ use Throwable;
 final class DomainCrawler
 {
     /** Sitemap URL text is scanned by the keyword layer at no HTTP cost — see discoverSitemapUrls(). */
-    private const MAX_SITEMAP_URLS = 25000;
+    private const MAX_SITEMAP_URLS = 60000;
 
     /**
      * Child sitemaps are real HTTP requests, but they are fetched concurrently and a
      * large publisher legitimately splits into dozens — ccr-mag.com has 43, and reading
      * only the first 10 would have missed most of its 25 casino articles.
      */
-    private const MAX_CHILD_SITEMAPS = 50;
+    private const MAX_CHILD_SITEMAPS = 80;
 
     /**
      * Sitemaps get their own, far longer timeout than HTML pages. A page that takes 10s
@@ -36,6 +36,9 @@ final class DomainCrawler
      * casino articles behind a PASS.
      */
     private const SITEMAP_TIMEOUT_SECONDS = 60;
+
+    /** Simultaneous sitemap requests per host — polite enough not to be throttled. */
+    private const SITEMAP_CONCURRENCY = 8;
 
     /** Sitemap locations to try when robots.txt declares none. */
     private const FALLBACK_SITEMAP_PATHS = [
@@ -377,19 +380,27 @@ final class DomainCrawler
      */
     private function fetchChildSitemaps(array $childUrls): array
     {
-        try {
-            $responses = Http::pool(fn (Pool $pool) => array_map(
-                fn (string $url) => $pool->as($url)
-                    ->withUserAgent($this->userAgent)
-                    ->timeout(self::SITEMAP_TIMEOUT_SECONDS)
-                    ->get($url),
-                $childUrls,
-            ));
-        } catch (Throwable) {
-            return [];
-        }
-
         $this->sitemapChildrenAttempted += count($childUrls);
+
+        // Chunked rather than one pool of everything. Firing 50+ simultaneous requests at
+        // a single host gets the crawler throttled: techguide.com.au has 57 child
+        // sitemaps and 49 of 50 failed outright when they were requested all at once.
+        // Smaller waves are both politer and far more reliable.
+        $responses = [];
+
+        foreach (array_chunk($childUrls, self::SITEMAP_CONCURRENCY) as $chunk) {
+            try {
+                $responses += Http::pool(fn (Pool $pool) => array_map(
+                    fn (string $url) => $pool->as($url)
+                        ->withUserAgent($this->userAgent)
+                        ->timeout(self::SITEMAP_TIMEOUT_SECONDS)
+                        ->get($url),
+                    $chunk,
+                ));
+            } catch (Throwable) {
+                // Leave this chunk's keys absent; they count as failures below.
+            }
+        }
 
         $urls = [];
 

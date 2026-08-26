@@ -1,4 +1,12 @@
-import type { AppSettings, BulkJob, DomainCheck, User, ApiCreditsResult } from "./types";
+import type {
+  AppSettings,
+  ApiCreditsResult,
+  BulkJob,
+  DomainCheck,
+  ManagedRestrictedCategory,
+  TermType,
+  User,
+} from "./types";
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api";
@@ -129,6 +137,46 @@ export const api = {
     return request<{ data: AppSettings }>("/settings", {
       method: "PUT",
       body: JSON.stringify(settings),
+    });
+  },
+
+  async listRestrictedCategories() {
+    return request<{ data: ManagedRestrictedCategory[] }>("/restricted-categories");
+  },
+
+  async createRestrictedCategory(label: string) {
+    return request<{ data: ManagedRestrictedCategory[] }>("/restricted-categories", {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    });
+  },
+
+  async updateRestrictedCategory(
+    id: number,
+    changes: { label?: string; enabled?: boolean },
+  ) {
+    return request<{ data: ManagedRestrictedCategory[] }>(`/restricted-categories/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(changes),
+    });
+  },
+
+  async deleteRestrictedCategory(id: number) {
+    return request<{ data: ManagedRestrictedCategory[] }>(`/restricted-categories/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  async addRestrictedTerm(categoryId: number, term: string, type: TermType) {
+    return request<{ data: ManagedRestrictedCategory[] }>(
+      `/restricted-categories/${categoryId}/terms`,
+      { method: "POST", body: JSON.stringify({ term, type }) },
+    );
+  },
+
+  async deleteRestrictedTerm(termId: number) {
+    return request<{ data: ManagedRestrictedCategory[] }>(`/restricted-terms/${termId}`, {
+      method: "DELETE",
     });
   },
 

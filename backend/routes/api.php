@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BulkJobController;
 use App\Http\Controllers\Api\DomainCheckController;
 use App\Http\Controllers\Api\ManualReviewController;
+use App\Http\Controllers\Api\RestrictedCategoryController;
 use App\Http\Controllers\Api\SettingsController;
 use Illuminate\Support\Facades\Route;
 
@@ -36,5 +37,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:Admin')->group(function () {
         Route::put('/settings', [SettingsController::class, 'update']);
         Route::post('/settings/api-credits', [SettingsController::class, 'checkApiCredits']);
+
+        // Restricted categories and their match terms (spec §11).
+        Route::get('/restricted-categories', [RestrictedCategoryController::class, 'index']);
+        Route::post('/restricted-categories', [RestrictedCategoryController::class, 'store']);
+        Route::patch('/restricted-categories/{restrictedCategory}', [RestrictedCategoryController::class, 'update']);
+        Route::delete('/restricted-categories/{restrictedCategory}', [RestrictedCategoryController::class, 'destroy']);
+        Route::post('/restricted-categories/{restrictedCategory}/terms', [RestrictedCategoryController::class, 'storeKeyword']);
+        Route::delete('/restricted-terms/{restrictedKeyword}', [RestrictedCategoryController::class, 'destroyKeyword']);
     });
 });

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { RequireAuth } from "@/components/RequireAuth";
+import { RestrictedCategoryEditor } from "@/components/RestrictedCategoryEditor";
 import {
   Alert,
   fieldClass,
@@ -415,44 +416,6 @@ function SettingsForm() {
         </label>
       </section>
 
-      <section className={`${panelClass} space-y-4 p-5 sm:p-6`}>
-        <div>
-          <h2 className="text-base font-semibold">Restricted content categories</h2>
-          <p className="mt-1 text-sm text-[var(--ink-soft)]">
-            A domain fails immediately if an enabled category is found.
-          </p>
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {settings.restricted_categories.map((category) => (
-            <label
-              key={category.id}
-              className="flex items-center gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface-2)]/40 px-3.5 py-3 text-sm"
-            >
-              <input
-                type="checkbox"
-                checked={category.enabled}
-                onChange={(e) => {
-                  setSaved(false);
-                  setSettings((current) =>
-                    current
-                      ? {
-                          ...current,
-                          restricted_categories: current.restricted_categories.map((item) =>
-                            item.id === category.id
-                              ? { ...item, enabled: e.target.checked }
-                              : item,
-                          ),
-                        }
-                      : current,
-                  );
-                }}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              {category.label}
-            </label>
-          ))}
-        </div>
-      </section>
 
       <button type="submit" disabled={saving} className={primaryBtnClass}>
         {saving ? "Saving…" : "Save settings"}
@@ -503,10 +466,23 @@ function CredentialField({
   );
 }
 
+function SettingsSections() {
+  const { can } = useAuth();
+
+  return (
+    <div className="space-y-6">
+      <SettingsForm />
+      {/* Outside the form on purpose: each category edit saves immediately, so it must
+          not depend on the surrounding "Save settings" button. */}
+      {can("settings") && <RestrictedCategoryEditor />}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   return (
     <RequireAuth>
-      <SettingsForm />
+      <SettingsSections />
     </RequireAuth>
   );
 }
