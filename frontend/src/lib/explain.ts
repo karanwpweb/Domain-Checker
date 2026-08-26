@@ -109,6 +109,8 @@ export const REASON_LABELS: Record<string, string> = {
     "The site could not be reached at all — DNS, TLS or server failure. Check the domain is live.",
   no_readable_content:
     "The site responded but served no readable content, so the content policy could not be judged.",
+  sitemap_partially_read:
+    "Part of the site's sitemap could not be read, so the content check covered only some of its pages. No restricted content was found in what was read — review manually or re-run.",
 };
 
 /**
@@ -121,6 +123,7 @@ export const CRAWL_STATUS_LABELS: Record<string, string> = {
   crawl_timed_out: "Non-crawlable · timed out",
   site_unreachable: "Non-crawlable · unreachable",
   no_readable_content: "Non-crawlable · no content",
+  sitemap_partially_read: "Partly read · sitemap incomplete",
 };
 
 export function crawlStatusLabel(reason: string | null | undefined): string | null {

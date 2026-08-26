@@ -156,6 +156,20 @@ final class RestrictedContentAnalyzer
         // "47 gambling articles" from "3 articles that happen to say lottery".
         $signals = [...$volumeSignals, ...$suspected];
 
+        // Finding nothing is only meaningful if we actually read the site. When part of
+        // the sitemap could not be fetched, "no keywords matched" is a statement about
+        // the pages we saw, not the site — businessabc.net's casino articles all lived in
+        // the one child sitemap that timed out. Say so instead of implying a clean bill.
+        if ($signals === [] && $crawl->sitemapWasPartiallyRead()) {
+            return new ContentAnalysisResult(
+                status: ContentStatus::Unclear,
+                category: null,
+                confidence: 0.0,
+                reason: 'sitemap_partially_read: '.$crawl->sitemapCoverageSummary(),
+                evidenceRefs: array_map(fn ($item) => $item->url, $crawl->evidence),
+            );
+        }
+
         return new ContentAnalysisResult(
             status: ContentStatus::NotFound,
             category: null,

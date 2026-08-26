@@ -166,6 +166,79 @@ class RestrictedContentAnalyzerTest extends TestCase
         $this->assertSame(ContentStatus::NotFound, $result->status);
     }
 
+    /**
+     * Regression: businessabc.net's 1 MB posts.xml timed out, so 57 casino articles were
+     * never seen and the domain PASSed on "no_restricted_keywords_matched". Finding
+     * nothing is only meaningful if the site was actually read.
+     */
+    public function test_mostly_unreadable_sitemap_is_unclear_not_clean(): void
+    {
+        // businessabc.net's shape: 10 of 12 children unreadable, so the 57 casino
+        // articles were never seen and "no keywords matched" meant nothing.
+        $crawl = new CrawlResult(
+            CrawlStatus::Completed,
+            3,
+            [new CrawlEvidenceItem('https://example.com/', 'homepage', 'A business directory.')],
+            sitemapChildrenFailed: 10,
+            sitemapChildrenAttempted: 12,
+        );
+
+        $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
+
+        $this->assertSame(ContentStatus::Unclear, $result->status);
+        $this->assertStringContainsString('sitemap_partially_read', $result->reason);
+    }
+
+    public function test_a_couple_of_failed_children_out_of_many_is_still_a_clean_pass(): void
+    {
+        // kinsta.com's shape: 2 children lost but 2,909 URLs read. Flagging this would
+        // flood the review queue without improving the answer.
+        $crawl = new CrawlResult(
+            CrawlStatus::Completed,
+            3,
+            [new CrawlEvidenceItem('https://example.com/', 'homepage', 'A hosting blog.')],
+            sitemapChildrenFailed: 2,
+            sitemapChildrenAttempted: 20,
+        );
+
+        $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
+
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+        $this->assertSame('no_restricted_keywords_matched', $result->reason);
+    }
+
+    public function test_every_child_failing_is_unclear_even_if_only_one(): void
+    {
+        $crawl = new CrawlResult(
+            CrawlStatus::Completed,
+            3,
+            [new CrawlEvidenceItem('https://example.com/', 'homepage', 'A blog.')],
+            sitemapChildrenFailed: 1,
+            sitemapChildrenAttempted: 1,
+        );
+
+        $this->assertSame(
+            ContentStatus::Unclear,
+            $this->analyzer->analyze($crawl, [$this->casinoCategory()])->status,
+        );
+    }
+
+    public function test_no_matches_with_a_fully_read_sitemap_is_a_clean_pass(): void
+    {
+        $crawl = new CrawlResult(
+            CrawlStatus::Completed,
+            3,
+            [new CrawlEvidenceItem('https://example.com/', 'homepage', 'A business directory.')],
+            sitemapChildrenFailed: 0,
+            sitemapChildrenAttempted: 8,
+        );
+
+        $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
+
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+        $this->assertSame('no_restricted_keywords_matched', $result->reason);
+    }
+
     public function test_blocked_crawl_returns_unclear_not_a_silent_pass(): void
     {
         $crawl = new CrawlResult(CrawlStatus::Blocked, 1, []);

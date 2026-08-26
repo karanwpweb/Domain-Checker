@@ -29,6 +29,14 @@ final class DomainCrawler
      */
     private const MAX_CHILD_SITEMAPS = 50;
 
+    /**
+     * Sitemaps get their own, far longer timeout than HTML pages. A page that takes 10s
+     * is broken; a 1 MB sitemap legitimately takes 20s+. businessabc.net's posts.xml is
+     * 1 MB and takes 21.6s — under the page timeout it was dropped silently, hiding 57
+     * casino articles behind a PASS.
+     */
+    private const SITEMAP_TIMEOUT_SECONDS = 60;
+
     /** Sitemap locations to try when robots.txt declares none. */
     private const FALLBACK_SITEMAP_PATHS = [
         '/sitemap_index.xml',
@@ -36,6 +44,12 @@ final class DomainCrawler
         '/wp-sitemap.xml',
         '/sitemap-index.xml',
     ];
+
+    /** Child sitemaps that could not be read during the current crawl. */
+    private int $sitemapChildrenFailed = 0;
+
+    /** Child sitemaps attempted, so coverage can be judged as a proportion. */
+    private int $sitemapChildrenAttempted = 0;
 
     public function __construct(
         private readonly int $maxPages = 15,
@@ -48,6 +62,9 @@ final class DomainCrawler
 
     public function crawl(string $domain): CrawlResult
     {
+        $this->sitemapChildrenFailed = 0;
+        $this->sitemapChildrenAttempted = 0;
+
         $homepage = $this->fetch("https://{$domain}/");
 
         if ($homepage === null) {
@@ -137,7 +154,13 @@ final class DomainCrawler
             }
         }
 
-        return new CrawlResult(CrawlStatus::Completed, $pagesCrawled, $evidence);
+        return new CrawlResult(
+            CrawlStatus::Completed,
+            $pagesCrawled,
+            $evidence,
+            sitemapChildrenFailed: $this->sitemapChildrenFailed,
+            sitemapChildrenAttempted: $this->sitemapChildrenAttempted,
+        );
     }
 
     /**
@@ -320,7 +343,7 @@ final class DomainCrawler
             $responses = Http::pool(fn (Pool $pool) => array_map(
                 fn (string $url) => $pool->as($url)
                     ->withUserAgent($this->userAgent)
-                    ->timeout($this->timeoutSeconds)
+                    ->timeout(self::SITEMAP_TIMEOUT_SECONDS)
                     ->get($url),
                 $candidates,
             ));
@@ -358,13 +381,15 @@ final class DomainCrawler
             $responses = Http::pool(fn (Pool $pool) => array_map(
                 fn (string $url) => $pool->as($url)
                     ->withUserAgent($this->userAgent)
-                    ->timeout($this->timeoutSeconds)
+                    ->timeout(self::SITEMAP_TIMEOUT_SECONDS)
                     ->get($url),
                 $childUrls,
             ));
         } catch (Throwable) {
             return [];
         }
+
+        $this->sitemapChildrenAttempted += count($childUrls);
 
         $urls = [];
 
@@ -374,11 +399,16 @@ final class DomainCrawler
             if (! $response instanceof Response
                 || $response->status() >= 400
                 || ! $this->looksLikeXml($response->body())) {
+                // A child we could not read is a hole in the evidence, not a clean miss.
+                $this->sitemapChildrenFailed++;
+
                 continue;
             }
 
             $xml = @simplexml_load_string($response->body(), 'SimpleXMLElement', LIBXML_NOCDATA);
             if ($xml === false) {
+                $this->sitemapChildrenFailed++;
+
                 continue;
             }
 

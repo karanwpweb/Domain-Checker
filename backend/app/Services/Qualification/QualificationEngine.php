@@ -148,6 +148,7 @@ final class QualificationEngine
             str_starts_with((string) $input->contentReason, 'crawl_timeout') => 'crawl_timed_out',
             str_starts_with((string) $input->contentReason, 'crawl_error') => 'site_unreachable',
             str_starts_with((string) $input->contentReason, 'no_content_retrieved') => 'no_readable_content',
+            str_starts_with((string) $input->contentReason, 'sitemap_partially_read') => 'sitemap_partially_read',
             default => 'content_policy_unclear',
         };
     }
