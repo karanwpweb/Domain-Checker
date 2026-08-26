@@ -23,6 +23,8 @@ final readonly class CrawlResult
         public array $evidence,
         public int $sitemapChildrenFailed = 0,
         public int $sitemapChildrenAttempted = 0,
+        /** Pages the site's own search returned for a restricted term. */
+        public int $siteSearchHits = 0,
     ) {
     }
 

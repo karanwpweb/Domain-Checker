@@ -4,6 +4,7 @@ namespace Tests\Unit\Crawler;
 
 use App\Services\Crawler\CrawlStatus;
 use App\Services\Crawler\DomainCrawler;
+use App\Services\Crawler\SiteSearchProbe;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -19,6 +20,7 @@ class DomainCrawlerTest extends TestCase
             userAgent: 'TestBot/1.0',
             policyPageSlugs: $slugs,
             maxExcerptLength: 2000,
+            searchProbe: new SiteSearchProbe(timeoutSeconds: 5, userAgent: 'TestBot/1.0'),
         );
     }
 
@@ -357,5 +359,62 @@ class DomainCrawlerTest extends TestCase
 
         $urls = array_map(fn ($e) => $e->url, $result->evidence);
         $this->assertContains('https://example.com/best-casino-bonuses/', $urls);
+    }
+
+    /**
+     * The whole point of the search layer: a site can carry restricted coverage without a
+     * single restricted word in any URL, so the words themselves have to be read. Every
+     * URL below is innocuous; only the article bodies give it away.
+     */
+    public function test_reads_the_body_of_articles_the_site_search_returns(): void
+    {
+        Http::fake([
+            'https://example.com/' => Http::response('<html><body>wp-content Tech news</body></html>'),
+            'https://example.com/robots.txt' => Http::response('', 404),
+            'https://example.com/sitemap*' => Http::response('', 404),
+            'https://example.com/wp-sitemap.xml' => Http::response('', 404),
+            'https://example.com/write-for-us' => Http::response('', 404),
+            'https://example.com/about' => Http::response('', 404),
+            'https://example.com/?s=casino' => Http::response(
+                '<a href="/2024/11/07/vegas-trip/">Inside the Venetian Hotel and Casino</a>',
+            ),
+            'https://example.com/2024/11/07/vegas-trip' => Http::response(
+                '<html><body>The casino floor runs 24 hours a day.</body></html>',
+            ),
+        ]);
+
+        $result = $this->crawler()->crawl('example.com', ['casino']);
+
+        $article = collect($result->evidence)->firstWhere('pageType', 'article');
+
+        $this->assertNotNull($article, 'the searched article should have been fetched');
+        $this->assertSame('https://example.com/2024/11/07/vegas-trip', $article->url);
+        $this->assertStringContainsString('casino floor', $article->excerpt);
+        $this->assertSame(1, $result->siteSearchHits);
+    }
+
+    public function test_a_site_with_no_search_results_is_left_alone(): void
+    {
+        Http::fake([
+            'https://example.com/' => Http::response('<html><body>wp-content Recipes</body></html>'),
+            '*' => Http::response('<html><body>Nothing found</body></html>'),
+        ]);
+
+        $result = $this->crawler()->crawl('example.com', ['casino']);
+
+        $this->assertSame(0, $result->siteSearchHits);
+        $this->assertNull(collect($result->evidence)->firstWhere('pageType', 'article'));
+    }
+
+    public function test_search_is_skipped_entirely_when_no_terms_are_configured(): void
+    {
+        Http::fake([
+            'https://example.com/' => Http::response('<html><body>Hello</body></html>'),
+            '*' => Http::response('', 404),
+        ]);
+
+        $this->crawler()->crawl('example.com');
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '?s='));
     }
 }

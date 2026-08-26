@@ -388,7 +388,7 @@
       <h1>Domain Checker Architecture</h1>
       <p class="standfirst">
         What the backlink qualification tool actually is, after two build sessions against
-        the live Ahrefs, Semrush and OpenAI accounts. The original plan guessed at a
+        the live Ahrefs, Semrush and Claude accounts. The original plan guessed at a
         Node/Redis/RabbitMQ stack on Docker; the shipped system is Laravel on a database
         queue with no containers. Corrections are marked throughout.
       </p>
@@ -460,7 +460,7 @@
             <tr>
               <td>Classifier</td>
               <td class="was">OpenAI / 3rd-party (unspecified)</td>
-              <td class="now">OpenAI <span class="mono">gpt-4.1-mini</span></td>
+              <td class="now">Claude <span class="mono">claude-haiku-4-5-20251001</span></td>
               <td>Behind a swappable interface</td>
             </tr>
           </tbody>
@@ -503,7 +503,7 @@
     <figure>
       <div class="fig-scroll">
         <svg viewBox="0 0 880 600" role="img"
-             aria-label="Vertical evaluation flow. A domain is normalised, crawled, then checked by keyword rules; a keyword hit fails immediately without calling any paid API. Otherwise one OpenAI call returns niche plus a restricted-content second opinion, then Ahrefs domain rating and Semrush US traffic are fetched, with Semrush worldwide traffic fetched only when the rating falls below the minimum. The rules engine then returns pass.">
+             aria-label="Vertical evaluation flow. A domain is normalised, then crawled: its sitemap URLs are collected and its own search box is queried for each restricted term so the resulting article pages can be read in full. The evidence is then checked by keyword rules; a keyword hit fails immediately without calling any paid API. Otherwise one Claude call returns niche plus a restricted-content second opinion, then Ahrefs domain rating and Semrush US traffic are fetched, with Semrush worldwide traffic fetched only when the rating falls below the minimum. The rules engine then returns pass.">
           <defs>
             <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
@@ -532,9 +532,9 @@
             <g fill="var(--ink)" text-anchor="middle">
               <text x="235" y="44">Input domain or URL</text>
               <text x="235" y="104">Normalise &amp; validate</text>
-              <text x="235" y="164">Crawl site</text>
+              <text x="235" y="164">Crawl + site search</text>
               <text x="235" y="224">Keyword + context rules</text>
-              <text x="235" y="284">OpenAI classifier</text>
+              <text x="235" y="284">Claude classifier</text>
               <text x="235" y="344">Ahrefs DR + Semrush US</text>
               <text x="235" y="404">Semrush worldwide</text>
               <text x="235" y="464">Rules engine</text>
@@ -628,7 +628,7 @@
     <figure>
       <div class="fig-scroll">
         <svg viewBox="0 0 980 560" role="img"
-             aria-label="Component diagram. A Next.js browser client calls a Laravel API over Sanctum bearer tokens. The API enqueues a job into the jobs table of the same database rather than a separate broker. A worker runs the orchestrator, which calls the normaliser, crawler, content pipeline and qualification engine, and reaches out to Ahrefs, Semrush and OpenAI. Results are written back to the database. Bulk upload, settings writes, export, caching and API logging are drawn dashed as not yet built.">
+             aria-label="Component diagram. A Next.js browser client calls a Laravel API over Sanctum bearer tokens. The API enqueues a job into the jobs table of the same database rather than a separate broker. A worker runs the orchestrator, which calls the normaliser, crawler, content pipeline and qualification engine, and reaches out to Ahrefs, Semrush and Claude. Results are written back to the database. Bulk upload, settings writes, export, caching and API logging are drawn dashed as not yet built.">
           <defs>
             <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
@@ -696,7 +696,7 @@
               <rect x="800" y="94"  width="160" height="52" rx="2" fill="var(--surface)" stroke="var(--rule-strong)"/>
               <rect x="800" y="160" width="160" height="52" rx="2" fill="var(--surface)" stroke="var(--rule-strong)"/>
             </g>
-            <g font-weight="600"><text x="816" y="48">Ahrefs</text><text x="816" y="114">Semrush</text><text x="816" y="180">OpenAI</text></g>
+            <g font-weight="600"><text x="816" y="48">Ahrefs</text><text x="816" y="114">Semrush</text><text x="816" y="180">Claude</text></g>
             <g fill="var(--ink-faint)" font-size="10.5" font-family="IBM Plex Mono, monospace">
               <text x="816" y="66">DR · free tier</text>
               <text x="816" y="132">traffic · 50k units</text>
@@ -904,7 +904,7 @@
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
       <div class="callout blocker">
-        <h3>OpenAI has no billing credit</h3>
+        <h3>The Claude key has no billing credit</h3>
         <p>
           The key authenticates and lists models, but every completion returns
           <span class="mono">429 insufficient_quota</span> — verified across three models,
@@ -931,7 +931,7 @@
       <div class="callout">
         <h3>Rotate the API keys</h3>
         <p>
-          The Ahrefs, Semrush and OpenAI keys were all shared in chat, and the repository is
+          The Ahrefs, Semrush, OpenAI and Claude keys were all shared in chat, and the repository is
           public. Nothing leaked into git — the scans are clean — but rotating them is
           ordinary hygiene.
         </p>

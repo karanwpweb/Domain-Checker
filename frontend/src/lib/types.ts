@@ -8,6 +8,9 @@ export interface ContentAnalysis {
   confidence: number | null;
   reason: string;
   evidence_refs: string[] | null;
+  /** How much of the site was actually read, shown next to the verdict. */
+  sitemap_urls_seen: number | null;
+  article_pages_read: number | null;
   niche: string | null;
   /** Fixed taxonomy value the qualification rules key off, e.g. "software_development". */
   niche_category: string | null;

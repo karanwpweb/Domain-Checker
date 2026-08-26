@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Services\ContentAnalysis\AnthropicContentClassifier;
 use App\Services\ContentAnalysis\ContentClassifier;
 use App\Services\Crawler\DomainCrawler;
+use App\Services\Crawler\SiteSearchProbe;
 use App\Services\Providers\AhrefsDomainRatingProvider;
 use App\Services\Providers\DomainRatingProvider;
 use App\Services\Providers\SemrushTrafficProvider;
@@ -43,6 +44,10 @@ class AppServiceProvider extends ServiceProvider
             userAgent: config('crawler.user_agent'),
             policyPageSlugs: config('crawler.policy_page_slugs'),
             maxExcerptLength: config('crawler.max_excerpt_length'),
+            searchProbe: new SiteSearchProbe(
+                timeoutSeconds: config('crawler.timeout_seconds'),
+                userAgent: config('crawler.user_agent'),
+            ),
         ));
     }
 

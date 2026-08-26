@@ -147,6 +147,10 @@ export function CheckResult({ check }: { check: DomainCheck }) {
         </p>
       )}
 
+      {coverageLine(content) && (
+        <p className="text-xs text-[var(--ink-faint)]">{coverageLine(content)}</p>
+      )}
+
       {content?.status === "found" &&
         content.evidence_refs &&
         content.evidence_refs.length > 0 && (
@@ -154,10 +158,19 @@ export function CheckResult({ check }: { check: DomainCheck }) {
             <summary className="cursor-pointer font-medium text-[var(--foreground)]">
               Evidence ({Math.min(content.evidence_refs.length, 5)} pages)
             </summary>
-            <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto font-mono text-xs text-[var(--ink-faint)]">
+            <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto font-mono text-xs">
               {content.evidence_refs.slice(0, 5).map((url) => (
+                // Linked, not printed: the first thing a reviewer does with a rejection
+                // is open the page and see the content for themselves.
                 <li key={url} className="truncate">
-                  {url}
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="text-[var(--accent)] hover:underline"
+                  >
+                    {url}
+                  </a>
                 </li>
               ))}
             </ul>
@@ -206,6 +219,26 @@ function Fact({
       {hint && <p className="mt-1 text-xs text-[var(--ink-faint)]">{hint}</p>}
     </div>
   );
+}
+
+/**
+ * What the check actually read. "No restricted content found" is worth only as much as
+ * the coverage behind it, and article pages are the part that reads words rather than
+ * URLs — so a reviewer can see whether body text was examined at all.
+ */
+function coverageLine(content: ContentAnalysis | null | undefined): string | null {
+  if (!content) return null;
+
+  const urls = content.sitemap_urls_seen ?? 0;
+  const articles = content.article_pages_read ?? 0;
+
+  if (urls === 0 && articles === 0) return null;
+
+  const parts: string[] = [];
+  if (urls > 0) parts.push(`${urls.toLocaleString()} sitemap URLs`);
+  if (articles > 0) parts.push(`${articles} article ${articles === 1 ? "page" : "pages"} read in full`);
+
+  return `Scanned ${parts.join(" · ")}`;
 }
 
 function restrictedLabel(content: ContentAnalysis | null | undefined): string {

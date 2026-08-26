@@ -19,6 +19,8 @@ class DomainContentAnalysis extends Model
         'confidence',
         'reason',
         'evidence_refs',
+        'sitemap_urls_seen',
+        'article_pages_read',
         'niche',
         'niche_confidence',
         'niche_reason',

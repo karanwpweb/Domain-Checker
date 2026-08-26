@@ -41,6 +41,15 @@ final class RestrictedContentAnalyzer
     /** Distinct article-URL hits in one category that together become strong evidence. */
     private const MIN_STRONG_URL_HITS = 3;
 
+    /**
+     * Evidence URLs recorded on the result. Every URL the crawler saw is scanned, but
+     * storing them all is a different matter: a large publisher yields tens of thousands
+     * (techguide.com.au: 51,649), and serialising a page of those results exhausted PHP's
+     * memory limit and broke the results list outright. Coverage is reported by the
+     * counts on the check instead, which is what a reviewer actually reads.
+     */
+    private const MAX_EVIDENCE_REFS = 50;
+
     /** Page types that represent the site declaring its own publishing policy. */
     private const POLICY_PAGE_TYPES = [
         'write_for_us', 'guest_post', 'guest_posting', 'contribute', 'contributors',
@@ -78,6 +87,7 @@ final class RestrictedContentAnalyzer
 
         foreach ($categories as $category) {
             $urlHits = [];
+            $articleHits = [];
 
             foreach ($crawl->evidence as $item) {
                 $text = $this->normalize($item->excerpt);
@@ -121,6 +131,12 @@ final class RestrictedContentAnalyzer
 
                 if ($urlHit !== null) {
                     $urlHits[$item->url] = $urlHit;
+                } elseif ($item->pageType === 'article' && $textHit !== null) {
+                    // Body copy of a page the site's own search named for this term. This
+                    // is the only place the word is read rather than inferred from a slug,
+                    // and it is how casino coverage on a site with zero casino URLs
+                    // becomes visible at all.
+                    $articleHits[$item->url] = $textHit;
                 }
 
                 $suspected[] = [
@@ -150,6 +166,23 @@ final class RestrictedContentAnalyzer
                     'match_count' => count($urlHits),
                 ];
             }
+
+            // Counted separately from URL hits and listed first, because they are better
+            // evidence: several articles whose *text* covers the category, each one named
+            // by the site's own search for it, is much harder to explain away than several
+            // slugs that happen to contain the word. Still advisory rather than decisive —
+            // a search for "casino" on a news site returns its casino reporting too, and
+            // only the model can tell serving an industry from covering it.
+            if (count($articleHits) >= self::MIN_STRONG_URL_HITS) {
+                $firstUrl = (string) array_key_first($articleHits);
+                array_unshift($volumeSignals, [
+                    'category' => $category->slug,
+                    'term' => $articleHits[$firstUrl],
+                    'url' => $firstUrl,
+                    'page_type' => 'article',
+                    'match_count' => count($articleHits),
+                ]);
+            }
         }
 
         // Volume signals lead: they carry a count, which is what lets the model separate
@@ -166,7 +199,7 @@ final class RestrictedContentAnalyzer
                 category: null,
                 confidence: 0.0,
                 reason: 'sitemap_partially_read: '.$crawl->sitemapCoverageSummary(),
-                evidenceRefs: array_map(fn ($item) => $item->url, $crawl->evidence),
+                evidenceRefs: $this->evidenceRefs($crawl),
             );
         }
 
@@ -177,9 +210,39 @@ final class RestrictedContentAnalyzer
             reason: $signals === []
                 ? 'no_restricted_keywords_matched'
                 : 'weak_signals_pending_ai_review',
-            evidenceRefs: array_map(fn ($item) => $item->url, $crawl->evidence),
+            evidenceRefs: $this->evidenceRefs($crawl),
             suspectedMatches: array_slice($signals, 0, 25),
         );
+    }
+
+    /**
+     * A bounded sample of what was read, most informative first.
+     *
+     * @return string[]
+     */
+    private function evidenceRefs(CrawlResult $crawl): array
+    {
+        $urls = [];
+
+        // Pages read in full come first: they are the ones whose text was examined, so
+        // they are what a reviewer wants to open. Bare sitemap URLs fill the remainder.
+        foreach ([['article'], ['homepage'], []] as $preferred) {
+            foreach ($crawl->evidence as $item) {
+                $wanted = $preferred === []
+                    ? true
+                    : in_array($item->pageType, $preferred, true);
+
+                if ($wanted) {
+                    $urls[$item->url] = true;
+                }
+
+                if (count($urls) >= self::MAX_EVIDENCE_REFS) {
+                    return array_keys($urls);
+                }
+            }
+        }
+
+        return array_keys($urls);
     }
 
     private function found(CategoryRules $category, string $term, string $url, string $why): ContentAnalysisResult

@@ -40,6 +40,19 @@ final class DomainCrawler
     /** Simultaneous sitemap requests per host — polite enough not to be throttled. */
     private const SITEMAP_CONCURRENCY = 8;
 
+    /**
+     * Article pages whose body text is read after the site's own search surfaces them.
+     *
+     * These are the only pages fetched beyond the homepage and policy slugs, and they
+     * are targeted rather than sampled: sampling 20 pages out of 48,992 would find
+     * nothing, whereas 12 pages the site's search named for a restricted term are
+     * exactly the pages worth reading.
+     */
+    private const MAX_SEARCH_RESULT_PAGES = 18;
+
+    /** Simultaneous article fetches — same politeness budget as sitemaps. */
+    private const SEARCH_PAGE_CONCURRENCY = 6;
+
     /** Sitemap locations to try when robots.txt declares none. */
     private const FALLBACK_SITEMAP_PATHS = [
         '/sitemap_index.xml',
@@ -54,19 +67,27 @@ final class DomainCrawler
     /** Child sitemaps attempted, so coverage can be judged as a proportion. */
     private int $sitemapChildrenAttempted = 0;
 
+    /** Article URLs the site's own search returned for a restricted term. */
+    private int $siteSearchHits = 0;
+
     public function __construct(
         private readonly int $maxPages = 15,
         private readonly int $timeoutSeconds = 10,
         private readonly string $userAgent = 'DomainCheckerBot/1.0',
         private readonly array $policyPageSlugs = [],
         private readonly int $maxExcerptLength = 2000,
+        private readonly ?SiteSearchProbe $searchProbe = null,
     ) {
     }
 
-    public function crawl(string $domain): CrawlResult
+    /**
+     * @param  string[]  $searchTerms  restricted terms to run through the site's own search
+     */
+    public function crawl(string $domain, array $searchTerms = []): CrawlResult
     {
         $this->sitemapChildrenFailed = 0;
         $this->sitemapChildrenAttempted = 0;
+        $this->siteSearchHits = 0;
 
         $homepage = $this->fetch("https://{$domain}/");
 
@@ -157,13 +178,124 @@ final class DomainCrawler
             }
         }
 
+        // Everything above reads URLs. This reads words. A restricted article does not
+        // have to say "casino" in its slug — techguide.com.au lists 48,992 URLs and not
+        // one contains it, while its casino coverage sits in headlines and body copy. So
+        // ask the site's own search box, exactly as a reviewer reaches for
+        // `site:example.com casino`, and then read the pages it names.
+        foreach ($this->searchResultPages($baseUrl, $searchTerms, $homepage['body']) as $item) {
+            $evidence[] = $item;
+            $pagesCrawled++;
+        }
+
         return new CrawlResult(
             CrawlStatus::Completed,
             $pagesCrawled,
             $evidence,
             sitemapChildrenFailed: $this->sitemapChildrenFailed,
             sitemapChildrenAttempted: $this->sitemapChildrenAttempted,
+            siteSearchHits: $this->siteSearchHits,
         );
+    }
+
+    /**
+     * Runs the restricted terms through the site's own search and reads the body text of
+     * the pages it returns.
+     *
+     * Deliberately outside the $maxPages budget, like the sitemap: that budget bounds the
+     * blind policy-slug fetches, and these fetches are the opposite of blind — each one is
+     * a page the site itself named for a restricted term. They carry their own cap.
+     *
+     * @param  string[]  $searchTerms
+     * @return CrawlEvidenceItem[]
+     */
+    private function searchResultPages(string $baseUrl, array $searchTerms, string $homepageHtml): array
+    {
+        if ($this->searchProbe === null || $searchTerms === []) {
+            return [];
+        }
+
+        $looksLikeWordPress = str_contains($homepageHtml, 'wp-content')
+            || str_contains($homepageHtml, 'wp-includes');
+
+        try {
+            $hitsByTerm = $this->searchProbe->probe($baseUrl, $searchTerms, $looksLikeWordPress);
+        } catch (Throwable) {
+            // Search is an extra source of evidence, never a reason to fail a check.
+            return [];
+        }
+
+        // Round-robin across terms so one prolific term cannot crowd the others out of
+        // the page budget — a site with 40 crypto hits should still spend a slot proving
+        // or clearing "casino".
+        $ordered = [];
+        $cursor = 0;
+
+        while (count($ordered) < self::MAX_SEARCH_RESULT_PAGES) {
+            $tookOne = false;
+
+            foreach ($hitsByTerm as $urls) {
+                if (! isset($urls[$cursor])) {
+                    continue;
+                }
+
+                $ordered[$urls[$cursor]] = true;
+                $tookOne = true;
+
+                if (count($ordered) >= self::MAX_SEARCH_RESULT_PAGES) {
+                    break;
+                }
+            }
+
+            if (! $tookOne) {
+                break;
+            }
+
+            $cursor++;
+        }
+
+        $urls = array_keys($ordered);
+        $this->siteSearchHits = count($urls);
+
+        if ($urls === []) {
+            return [];
+        }
+
+        $responses = [];
+
+        foreach (array_chunk($urls, self::SEARCH_PAGE_CONCURRENCY) as $chunk) {
+            try {
+                $responses += Http::pool(fn (Pool $pool) => array_map(
+                    fn (string $url) => $pool->as($url)
+                        ->withUserAgent($this->userAgent)
+                        ->timeout($this->timeoutSeconds)
+                        ->get($url),
+                    $chunk,
+                ));
+            } catch (Throwable) {
+                // Leave this chunk out; the remaining pages still carry evidence.
+            }
+        }
+
+        $items = [];
+
+        foreach ($urls as $url) {
+            $response = $responses[$url] ?? null;
+
+            if (! $response instanceof Response || $response->status() >= 400) {
+                continue;
+            }
+
+            $items[] = new CrawlEvidenceItem(
+                url: $url,
+                // Its own page type: the analyzer weighs a term found in the body of an
+                // article differently from the same term seen in a bare sitemap URL.
+                pageType: 'article',
+                excerpt: $this->extractText($response->body(), $url),
+            );
+        }
+
+        return $items;
     }
 
     /**

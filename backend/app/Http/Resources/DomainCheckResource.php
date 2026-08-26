@@ -26,6 +26,8 @@ class DomainCheckResource extends JsonResource
                 'confidence' => $this->contentAnalysis->confidence,
                 'reason' => $this->contentAnalysis->reason,
                 'evidence_refs' => $this->contentAnalysis->evidence_refs,
+                'sitemap_urls_seen' => $this->contentAnalysis->sitemap_urls_seen,
+                'article_pages_read' => $this->contentAnalysis->article_pages_read,
                 'niche' => $this->contentAnalysis->niche,
                 'niche_category' => $this->contentAnalysis->niche_category,
                 'niche_confidence' => $this->contentAnalysis->niche_confidence,

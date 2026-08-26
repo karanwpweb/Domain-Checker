@@ -265,4 +265,43 @@ class RestrictedContentAnalyzerTest extends TestCase
         $this->assertSame(ContentStatus::NotFound, $result->status);
         $this->assertSame('crypto', $result->suspectedMatches[0]['category']);
     }
+
+    /**
+     * Article bodies returned by the site's own search are counted in their own right.
+     * These URLs are all innocuous — the evidence is entirely in the words, which is the
+     * case sitemap scanning alone can never see.
+     */
+    public function test_several_article_bodies_covering_a_category_become_a_counted_signal(): void
+    {
+        $crawl = new CrawlResult(CrawlStatus::Completed, 4, [
+            new CrawlEvidenceItem('https://example.com/', 'homepage', 'Tech news daily'),
+            new CrawlEvidenceItem('https://example.com/p/1', 'article', 'The casino floor was busy'),
+            new CrawlEvidenceItem('https://example.com/p/2', 'article', 'A new casino opens downtown'),
+            new CrawlEvidenceItem('https://example.com/p/3', 'article', 'Best casino apps reviewed'),
+        ]);
+
+        $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
+
+        // Advisory, not decisive: a newspaper's casino reporting looks identical at this
+        // layer, and only the classifier can tell covering an industry from serving it.
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+
+        $signal = $result->suspectedMatches[0];
+        $this->assertSame('article', $signal['page_type']);
+        $this->assertSame('casino', $signal['category']);
+        $this->assertSame(3, $signal['match_count']);
+    }
+
+    public function test_one_article_body_mention_is_not_counted_as_volume(): void
+    {
+        $crawl = new CrawlResult(CrawlStatus::Completed, 2, [
+            new CrawlEvidenceItem('https://example.com/', 'homepage', 'Tech news daily'),
+            new CrawlEvidenceItem('https://example.com/p/1', 'article', 'Our writer visited a casino once'),
+        ]);
+
+        $result = $this->analyzer->analyze($crawl, [$this->casinoCategory()]);
+
+        $this->assertSame(ContentStatus::NotFound, $result->status);
+        $this->assertArrayNotHasKey('match_count', $result->suspectedMatches[0]);
+    }
 }
