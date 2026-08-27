@@ -28,6 +28,8 @@ vendor/
 /backend/storage/framework/sessions/*
 /backend/storage/framework/views/*
 /backend/storage/logs/*
+# Server output from start.ps1
+/.logs/
 
 # Editors / OS
 .idea/
